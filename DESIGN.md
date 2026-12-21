@@ -1,0 +1,79 @@
+# LOCKS FRFR: design
+
+LOCKS FRFR is a calm 3D light puzzle. Each sealed room is lit by a single lantern. The player turns mirrors and prisms until the beam reaches the lock. The look is a dark stone hall at night: one warm beam of light, cool moonlight from above, and a teal glow on the lock. Everything is generated in code.
+
+The game runs inside the protected Tokies kit. The kit (`src/platform/**`, `index.html`) owns every page element: the title, pause, settings, controls and end screens, the HUD read-outs, the touch buttons, and their fonts and CSS. The game supplies the 3D world, the text and three theme colours. This document covers both parts, and says which one owns each rule.
+
+## Colors
+
+Theme colours for the kit's screens are in `src/game/index.ts` (`gameDefinition.theme`):
+
+| Role | Value | Used for |
+| --- | --- | --- |
+| `accent` | `#ffc46b` | Primary button, tagline, objective bar (kit CSS `var(--accent)`) |
+| `ink` | `#f6ecdc` | Text on the kit's screens and HUD |
+| `surface` | `#15121a` | Panel and page surface |
+
+Contrast, computed from these hex values with the WCAG formula (not measured on screen): ink on surface is 15.84:1, accent on surface is 11.79:1, and surface text on the accent button is 11.79:1.
+
+Scene colours (all in `src/game/stage.ts` and `src/game/room.ts`):
+
+- The hall: background and fog are `0x0b0a0d`. The floor uses the flagstone texture tinted `0x6a6460`.
+- Light: hemisphere `0x9fb2d4` over `0x3a2b20`, a cool key light `0xc8d8ff` that casts shadows, and a warm fill `0xffb27a`.
+- Beam (the main colour in play): white-gold core `0xfff1cf` inside an additive amber sleeve `0xffa645`. The lantern is `0xffd38a` / `0xffb347`.
+- Goal: the lock's keyholes, beacon and light are teal, `0x6fe3c4`. Teal is used for the goal and nothing else.
+- Selection: the cursor brackets are cyan, `0x7fe3ff`. Cyan is used for the player's selection and nothing else.
+- Pieces: brushed brass (a canvas texture), silver mirror faces `0xe8f0ff`, and pale blue glass prisms `0x9fd8ff`. A piece's accent glows amber `0xffc46b` while the beam touches it.
+
+Rule: warm means light, teal means the goal, cyan means the player's choice. Do not give a fourth meaning to one of these hues.
+
+## Typography
+
+The kit's stylesheet `src/platform/shell.css` (protected) sets all type. The game cannot change fonts. What it does control is its text, which follows these rules:
+
+- Room names are short title-case nouns ("The Antechamber", "The Prism Hall"). The objective reads `<Room>: light the lock`.
+- A room's note (`LevelDef.note` in `src/game/levels.ts`) is one plain sentence about the room's new idea.
+- Feedback uses `kit.hud.say` and states facts with numbers: "Unlocked in 6 turns. As few as it can be done."
+- Counters are `Room` (`n of N`), `Turns` and `Fewest`. The kit shows numbers in tabular figures.
+
+## Layout
+
+- The camera is fixed (`fitCamera` in `src/game/index.ts`). It looks down at 58 degrees from the south. Every frame it fits the whole room, walls included, into `kit.hud.layout().free`, the part of the view the kit's HUD leaves clear. `camera.setViewOffset` centres the room in that free area, so the objective, counters, notices and touch buttons never cover the board, whether the view is wide, upright or short.
+- Wide view: the room sits in the middle. The objective is top left and the counters bottom right (both placed by the kit).
+- Upright phone: the room's width decides its size, so it fills the screen width between the objective and the counter row. Small rooms are drawn small on narrow phones. That is a known limitation.
+- The game draws nothing on `kit.hud.canvas`. All read-outs use the kit's own pieces.
+
+## Elevation & Depth
+
+Depth comes from real 3D: shadow-casting walls, pillars and pieces (shadows are off on `low` quality); fog that fades the hall into the dark; and bloom on bright things at medium and high quality (`render` in `index.ts`). A generated `RoomEnvironment` at intensity 0.28 gives metal and glass something to reflect. The kit's panels are flat surfaces drawn by its CSS.
+
+## Shapes
+
+- The board is a square grid, one flagstone per cell. Low brick walls run round the edge, and brick pillars (with stone caps) stop light.
+- Every turnable piece sits on a round brass turntable. That one shape means "this can be turned".
+- A mirror is a framed, double-sided silver panel with a small gem on top.
+- A prism is a triangular glass block. One face is a bright amber panel, and an amber arrow on the turntable points out of it.
+- The lantern is a brass post with a cage and a hood. A brass collar shows which way it shines.
+- The lock is a brass padlock on a brick plinth. When the beam reaches it, its shackle lifts and turns.
+
+## Components
+
+| Component | Source | Notes |
+| --- | --- | --- |
+| Beam tracer | `src/game/beam.ts` (`trace`, `bend`) | Pure logic with no Three.js. Directions are 0 east, 1 south, 2 west, 3 north. A mirror has 2 settings (`/`, `\`). A prism has 4 (the way its bright face looks) and swallows light that arrives on that face. |
+| Room data | `src/game/levels.ts` (`LEVELS`, `parseLevel`) | Rooms are drawn as text: `.` floor, `#` pillar, `L` lantern, `K` lock, `/` `\` mirrors, `e s w n` prisms. `par` is the fewest turns, checked by a breadth-first solver. |
+| Room view | `src/game/room.ts` (`buildRoom`) | Builds the floor, walls, pieces, lantern, lock and beam for one board. Pieces ease toward their target angle. `dispose()` frees each room before the next is built. |
+| Stage | `src/game/stage.ts` (`buildStage`) | Things every room shares: lights, the hall, dust, shared materials and the cursor. |
+| Picker | `src/game/picker.ts` | Move or look jumps the cursor to the nearest piece in that direction. One key press makes one hop, and holding repeats after 0.34 s and then every 0.17 s. |
+| Sound | `src/game/audio.ts` | A drone, air and a beam hum that rises as the beam travels further. Effects: select, turn, turn back, undo, restart, nothing-to-do, unlock, win and enter. |
+| Textures | `src/game/textures.ts` | Flagstone, brick, brass and glow, drawn on `kit.canvas2d`. |
+
+Actions: `primary` Turn, `jump` Turn back, `secondary` Undo, `use` Restart room. Undo takes back one turn or one restart. Restart can itself be undone.
+
+## Do's and Don'ts
+
+- Do add a room by appending a `LevelDef` to `LEVELS`. Run the solver and set `par` to the minimum it reports. Each room must start unsolved.
+- Do keep each new mechanic in `beam.ts` as a pure rule first, then give it a shape in `room.ts`.
+- Do keep the meaning of each hue (warm light, teal goal, cyan selection) and the turntable as the sign that a piece turns.
+- Don't add timers, move limits or failure states. Undo must reach every earlier state of the room.
+- Don't draw on `kit.hud.canvas` without placing it from `kit.hud.layout()` every frame.

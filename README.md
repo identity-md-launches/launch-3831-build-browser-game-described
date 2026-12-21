@@ -1,70 +1,106 @@
-# Tokies game template
+# LOCKS FRFR
 
-A Vite + Three.js starting point for the browser games that launch on Tokies.
-A game built on it runs in a sandboxed frame with no network, generates everything
-it shows and plays in the browser, and works on keyboard and mouse, touch and controller.
+A 3D light puzzle for the browser. Turn mirrors and prisms to carry a lantern's beam to the lock in each sealed room. There is no timer and no way to lose, and any move can be undone.
 
-One kit serves every kind of game. The brief of each job says which kind it is building
-(an adventure, an arcade game, a joke game, a puzzle, a calm place, or whatever its
-creator described) and with that how long a run is, how it ends and what it is scored on.
+This is **stage 1 of 3**: the world, the core loop, undo and restart, and the first two rooms.
 
-The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
+- **The Antechamber** introduces mirrors. Fewest turns: 4.
+- **The Prism Hall** introduces prisms, among decoy pieces. Fewest turns: 6.
 
-## Run it
+Solving the last room ends the run with a win screen. Coloured filters, splitters, doors that open only while lit, and the remaining rooms come in later stages.
+
+It is built on the Tokies game template: Vite + Three.js, with a protected platform kit. The game itself is only `src/game`.
+
+## Play
+
+| Do | Keyboard and mouse | Touch | Controller |
+| --- | --- | --- | --- |
+| Choose a piece | Arrows / WASD, or move the mouse | Stick or drag | Either stick |
+| Turn (clockwise) | F or left click | Turn | RT |
+| Turn back | Space | Turn back | A |
+| Undo | G or right click | Undo | LT |
+| Restart room | E | Restart room | X |
+
+Undo takes back one turn or one restart, so a restart can be undone too. The `Fewest` counter shows the least number of turns that open the room. Finishing in fewer turns scores more, but every finish counts.
+
+## Install, preview, rebuild
 
 ```bash
-npm install
+npm install          # or: npm ci (uses package-lock.json)
+npm run dev          # live development server
+npm run build        # publisher's source check (scan/check.mjs), then vite build into dist/
+npx vite preview     # serve the built dist/ locally
 ```
+
+`vite.config.mjs` sets `base: './'`, so the export uses relative asset URLs (`./assets/...`). It works from any subpath or static host.
+
+**Share metadata.** The root `index.html` is a protected platform file, so the title, description, favicon, `og:title` and `og:image` are added to the **exported** `dist/index.html` after the build. To rebuild the committed export exactly, run `npm run build` and then this step:
 
 ```bash
-npm run dev
+node --input-type=module -e '
+import { readFileSync, writeFileSync } from "node:fs";
+const p = "dist/index.html"; let html = readFileSync(p, "utf8");
+const icon = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2712%27 fill=%27%2315121a%27/%3E%3Cpath d=%27M10 46 L30 46 L30 18 L54 18%27 stroke=%27%23ffc46b%27 stroke-width=%276%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3Ccircle cx=%2710%27 cy=%2746%27 r=%276%27 fill=%27%23ffd38a%27/%3E%3Crect x=%2746%27 y=%2730%27 width=%2714%27 height=%2714%27 rx=%273%27 fill=%27%236fe3c4%27/%3E%3C/svg%3E";
+const desc = "LOCKS FRFR: a 3D light puzzle. Turn mirrors and prisms to carry a lantern beam to the lock in each sealed room. No timer, and every move can be undone.";
+html = html.replace(/<title>[^<]*<\/title>/, `<title>LOCKS FRFR - a light-bending puzzle</title>
+    <meta name="description" content="${desc}" />
+    <meta property="og:title" content="LOCKS FRFR" />
+    <meta property="og:description" content="${desc}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="${icon}" />
+    <link rel="icon" type="image/svg+xml" href="${icon}" />`);
+writeFileSync(p, html);'
 ```
 
-```bash
-npm run build
-```
-
-`npm run build` first reads `src/game` the way the publisher will (`scan/check.mjs`) and
-stops, naming the file, the line and the reason, if the publisher would refuse the source.
-`npm run check` runs that reading alone. It takes a few seconds and uses no network.
+The committed `dist/index.html` was made by an equivalent script. The only difference is that it uses a larger 1200x630 SVG card for `og:image`. Both images are inline `data:` SVGs, because the game may not ship image files. Some link-unfurl services only fetch `http(s)` images, so they may not show this preview. The publisher rebuilds from `src/game` with its own platform files and ignores this `dist/`.
 
 ## How it is split
 
-- `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all
-  input, the title, pause, settings, controls and end screens, the audio output and
-  saved settings. It is read-only.
-- `src/game` is the game: the world, the play, the look and the sound, plus
-  `items.json`, the list of its items (empty for a new game). It is the only folder
-  a build may change.
-- `src/platform/kit/types.ts` is the contract between the two.
-- `scan` is the publisher's reading of the source, for the build to run first. It is
-  read-only, and the publisher runs its own copy whatever is here.
-- `examples/items/src/game` is not part of any build. It holds the three files of the
-  sample game that differ once it has items (`index.ts`, `robot.ts`, `items.json`),
-  with every place items touch marked `ITEMS`, for a later items job to read. To run
-  it, copy the three over `src/game`.
+- `src/game/index.ts` holds the rules of a run: the `GameDefinition`, selection, turn, undo, restart, solving, scoring, the camera, `snapshot()` and `kit.end`.
+- `src/game/beam.ts` is the rules of light (pure logic). `src/game/levels.ts` holds the rooms, drawn as text.
+- `src/game/room.ts` builds the 3D room. `src/game/stage.ts` builds the hall, lights, dust and cursor.
+- `src/game/picker.ts` chooses pieces from move or look input. `src/game/audio.ts` and `src/game/textures.ts` make all sound and textures in code.
+- `src/game/items.json` is still `{ "items": [] }`. Nothing is sold, locked or held back.
+- `src/platform/**`, `scan/`, `index.html` and the configs are protected template files and are unchanged. See [TEMPLATE_RULES.md](TEMPLATE_RULES.md).
 
-## Rules for anyone building on this
+`snapshot()` reports `score`, `progress` (rooms solved / rooms, never going down) and `health` (always 1). It also reports `stats`: `level`, `levels`, `solved`, `moves`, `par`, `undos`, `restarts`, `totalMoves` and `totalUndos`.
 
-Read [TEMPLATE_RULES.md](TEMPLATE_RULES.md) first. In short:
+## Validation (stage 1, final build)
 
-- Change only `src/game/**`. Everything else is replaced with the original before
-  the game is built and published, so edits elsewhere are thrown away.
-- No asset files. Geometry, textures and sound are generated in code.
-- No wallet access, no network requests, no links out, no storage, no new
-  dependencies, no engine plumbing of its own. Games that try are rejected.
-- The job's brief sets the shape of a run: how long it lasts, how it ends, and what
-  happens to a player who does nothing. Where a brief says nothing, the shape is the
-  sample's: 3D, a goal that can be won and lost, 3 to 8 minutes, and a player who does
-  nothing loses within two minutes.
-- A new game has no items: `src/game/items.json` is an empty list and nothing in
-  the game is sold, locked or held back. Items (skins, perks, one paid continue)
-  come only from a later items job, which is given the list. The host page sells
-  them; the game only asks `kit.owns(id)` and handles `resume()`. The game is always
-  fully playable with no item owned, and items never pay anything back.
-- The source is read by machine before a game is shown: no page globals, no member
-  looked up by a computed name, no `any`, no shader uniform set through
-  `pass.uniforms` or `material.uniforms`, plain ASCII outside comments.
-  TEMPLATE_RULES.md has the list, and `npm run build` runs the same reading.
-- The game is scored for quality on the lines its brief names (for an adventure:
-  world, play, feel, sound, presentation, fit) and must reach the bar on every one.
+These are the commands that ran on this machine against the final source, with their results:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Publisher source check + production build | `npm run build` | `source check: src/game is clean (9 files)`, then `vite build` succeeded (`dist/index.html`, one JS chunk of about 780 kB, one CSS file) |
+| Typecheck | `npx tsc --noEmit -p .` | No errors (strict mode) |
+| Level solvability | Breadth-first solver over every setting of every piece (scratch script using `beam.ts` + `levels.ts`) | Room 1: 16 states, 1 solution, minimum 4 = par. Room 2: 1024 states, 8 solved states, minimum 6 = par. Neither room starts solved. |
+| Play-through in a browser | Playwright + headless Chromium (SwiftShader WebGL) against `vite preview` of `dist/`, 960x540, keyboard only | Passed on the final build. Play reaches room 1. F turns (Turns 1). G undoes (the beam goes back). E restarts ("Room reset"). G undoes the restart. Choosing pieces with S/D/W and turning them opens room 1 ("Unlocked in 5 turns. It can be done in 4."). Room 2 loads after the pause and is opened in 6 turns ("As few as it can be done"). The end screen shows "Every lock is open", score 1,960, and 2 of 2 rooms. |
+| Console | Same run | No page errors. Warnings only: autoplay ("AudioContext was not allowed to start" before the first click; the kit resumes it) and three's `PCFSoftShadowMap` deprecation, which comes from the kit's renderer setup. |
+| Phone layout | Same harness, 390x844 with touch, mouse click on Play | The first room renders with the objective at the top, the counters along the bottom, and the board fitted between them (screenshot checked). The 844x390 side view timed out taking a screenshot under SwiftShader, so it was **not observed**. |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (Playwright installed outside the repo; SwiftShader flags added through a shim) | **Did not complete.** The `render` check failed with `page.screenshot: Timeout 30000ms exceeded`, because the probe's emulated-mobile screenshots time out while the WebGL canvas renders continuously in software. Its 390-wide first-screen shot was saved and checked: the title "LOCKS FRFR", the one-line tagline, the briefing and the **Play** button are all on the first screen, with the room visible behind them. No other probe check produced a result. |
+
+Not performed: the probe's measured checks (type scale, overflow, share-tag reading at 320/390/1440), a real phone, a real controller, a screen-reader session, native browser zoom, and frame-rate measurement on real GPU hardware. SwiftShader frame rates say nothing about real performance.
+
+### Better Interface review (pinned guide, six domains)
+
+Scope: the game's own surfaces, meaning the 3D scene, the HUD text it sends through the kit, the theme colours, and the share tags in the export. The kit's screens and CSS (`src/platform/**`) are protected and out of scope for fixes.
+
+| Domain | Coverage | Notes |
+| --- | --- | --- |
+| Accessibility | Checked (source + screenshots) | All input goes through the kit, so keyboard, touch and controller all work, and the full keyboard path was played. State is never shown by colour alone: the lock opens with motion, light, sound and a text notice. The prism direction is a shape (an arrow), and the selection is a shape (brackets). `reducedMotion` turns off flame flicker, camera sway, cursor pulse and beacon pulse. Not performed: screen reader, zoom. |
+| Layout | Checked (screenshots at 960x540, 1280x720 and 390x844) | The board is fitted into `layout().free` with `setViewOffset`, so no HUD piece covers it. Short (side) view not observed. |
+| Writing | Checked (source + rendered HUD text) | Every message is in plain words and uses the same terms throughout (turn, undo, restart, room, lock). |
+| Typography | Checked, owned by the kit | The game sends only short strings. Tracked uppercase labels and the type scale belong to the protected `shell.css`. |
+| Colors | Checked | Theme contrast was computed from hex: 15.84:1, 11.79:1 and 11.79:1 (see DESIGN.md). Contrast was not measured on screen over the 3D scene. |
+| UI | Checked (screenshots) | Hues have fixed roles: warm for light, teal for the goal, cyan for the selection. Every turnable piece stands on a turntable. Bloom is off on `low` quality. |
+
+Findings, fixes and limitations:
+
+1. **MEDIUM, writing/accessibility:** the controls were named only on the kit's Controls screen (`src/game/index.ts`, `update`). **Fixed:** when the first room opens, the game now names the controls in the player's own device terms (keyboard, touch or controller) next to the room note. Rechecked in the final play-through: the HUD showed "Arrows or WASD choose a piece. F or click turns it, G undoes, E restarts the room…".
+2. **MEDIUM, colors/UI:** mirrors rendered black, and the room was too dark to read (first desktop screenshot; `src/game/stage.ts`). **Fixed:** added a generated `RoomEnvironment` reflection, raised the hemisphere and key lights, and gave the lock a teal beacon that is always on (`src/game/room.ts`). Rechecked on screenshots.
+3. **MEDIUM, UI:** the phone (low quality, no bloom) rendered dim (`src/game/index.ts:30`). **Fixed:** exposure is 1.5 on `low` quality. Not re-screenshotted after the fix.
+4. **MEDIUM, interaction:** the picker jumped to steep diagonal pieces before the piece straight ahead (`src/game/picker.ts`, `neighbour`). **Fixed:** steep candidates now score much worse. Rechecked: the full room 2 path chooses the expected pieces.
+5. **LOW, layout, open:** on an upright phone the room is limited by the screen's width, so it is drawn fairly small.
+6. **Out of scope:** the kit's title tagline uses small tracked capitals (the probe's rule), from the protected `src/platform/shell.css`.
+
+**Completion: incomplete in two checks, otherwise complete for the stated scope.** The game builds, typechecks, and plays from Play to the end screen. The design probe did not complete, and the short phone view was not observed, both because of the headless software-GL limits recorded above.
