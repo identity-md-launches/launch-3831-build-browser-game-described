@@ -2,7 +2,7 @@
 // pieces and the beam. Built again for each room, from a Board.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import type { Board, Trace } from './beam';
+import type { Board, Hue, Trace } from './beam';
 
 export interface Materials {
   floor: THREE.MeshStandardMaterial;
@@ -22,6 +22,8 @@ export interface PieceView {
   angle: number;
   /** Lit by the beam this frame: brightens the piece's own accent. */
   accent: THREE.MeshStandardMaterial;
+  /** 1 just after the piece was turned, falling to 0: a hop and a flash. */
+  kick: number;
 }
 
 export interface RoomView {
@@ -32,12 +34,17 @@ export interface RoomView {
   /** Width and depth of the room including its walls, in world units. */
   size: { w: number; d: number };
   setBeam(trace: Trace): void;
-  /** Animate turning pieces, the flame and the lock. open: 0 shut to 1 open. */
+  /** Animate turning pieces, the flame, the locks, doors and eyes. open: 0 shut to 1 open (the room is solved). */
   update(dt: number, time: number, open: number): void;
   dispose(): void;
 }
 
 const BEAM_Y = 0.42;
+
+/** Each hue as a beam core, its glow, and the colour of glass and locks that want it. */
+export const HUE_CORE: readonly number[] = [0xfff1cf, 0xffd0c4, 0xd6ffd8, 0xd4e2ff];
+export const HUE_GLOW: readonly number[] = [0xffa645, 0xff3b2a, 0x34e86a, 0x3d7bff];
+const LOCK_GLOW = 0x6fe3c4;
 const WALL_H = 0.7;
 
 /** Angle of a mirror's face (a turn about y) for a setting. */
@@ -153,44 +160,123 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
   lantern.add(lanternLight);
   group.add(lantern);
 
-  // ---- the lock -----------------------------------------------------------
-  const lock = new THREE.Group();
-  lock.position.copy(at(board.lock.col, board.lock.row));
-  const plinth = new THREE.Mesh(keep(new THREE.BoxGeometry(0.62, 0.14, 0.62)), m.brick);
-  plinth.position.y = 0.07;
-  plinth.castShadow = shadows;
-  plinth.receiveShadow = true;
-  lock.add(plinth);
-  const lockMat = own(new THREE.MeshStandardMaterial({ color: 0xc89b45, map: m.brass.map, metalness: 0.85, roughness: 0.35, emissive: 0x6fe3c4, emissiveIntensity: 0 }));
-  const body = new THREE.Mesh(keep(new THREE.BoxGeometry(0.46, 0.4, 0.26)), lockMat);
-  body.position.y = 0.36;
-  body.castShadow = shadows;
-  lock.add(body);
-  const shackle = new THREE.Mesh(keep(new THREE.TorusGeometry(0.15, 0.04, 10, 24, Math.PI)), lockMat);
-  shackle.position.y = 0.56;
-  shackle.castShadow = shadows;
-  lock.add(shackle);
-  const holeMat = own(new THREE.MeshStandardMaterial({ color: 0x050505, emissive: 0x6fe3c4, emissiveIntensity: 0 }));
-  const hole = new THREE.Mesh(keep(new THREE.CircleGeometry(0.06, 16)), holeMat);
-  const holeFaces = new THREE.Group();
-  for (let i = 0; i < 4; i += 1) {
-    const h = hole.clone();
-    const a = (i * Math.PI) / 2;
-    h.position.set(Math.sin(a) * (i % 2 === 0 ? 0.131 : 0.231), 0.36, Math.cos(a) * (i % 2 === 0 ? 0.131 : 0.231));
-    h.rotation.y = a;
-    holeFaces.add(h);
+  // ---- the locks: a plain lock takes any light, a coloured one only its own -
+  interface LockView { lit: number; mat: THREE.MeshStandardMaterial; hole: THREE.MeshStandardMaterial; beacon: THREE.SpriteMaterial; sprite: THREE.Sprite; shackle: THREE.Mesh; light: THREE.PointLight; root: THREE.Group }
+  const plinthGeo = keep(new THREE.BoxGeometry(0.62, 0.14, 0.62));
+  const bodyGeo = keep(new THREE.BoxGeometry(0.46, 0.4, 0.26));
+  const shackleGeo = keep(new THREE.TorusGeometry(0.15, 0.04, 10, 24, Math.PI));
+  const holeGeo = keep(new THREE.CircleGeometry(0.06, 16));
+  const bandGeo = keep(new THREE.BoxGeometry(0.48, 0.07, 0.28));
+  const locks: LockView[] = board.locks.map((l) => {
+    const glow = l.hue === 0 ? LOCK_GLOW : HUE_GLOW[l.hue];
+    const root = new THREE.Group();
+    root.position.copy(at(l.col, l.row));
+    const plinth = new THREE.Mesh(plinthGeo, m.brick);
+    plinth.position.y = 0.07;
+    plinth.castShadow = shadows;
+    plinth.receiveShadow = true;
+    root.add(plinth);
+    const mat = own(new THREE.MeshStandardMaterial({ color: 0xc89b45, map: m.brass.map, metalness: 0.85, roughness: 0.35, emissive: glow, emissiveIntensity: 0 }));
+    const body = new THREE.Mesh(bodyGeo, mat);
+    body.position.y = 0.36;
+    body.castShadow = shadows;
+    root.add(body);
+    const shackle = new THREE.Mesh(shackleGeo, mat);
+    shackle.position.y = 0.56;
+    shackle.castShadow = shadows;
+    root.add(shackle);
+    if (l.hue !== 0) {
+      // A band of the colour the lock wants, so it reads from across the room.
+      const band = new THREE.Mesh(bandGeo, own(new THREE.MeshStandardMaterial({ color: HUE_GLOW[l.hue], emissive: HUE_GLOW[l.hue], emissiveIntensity: 0.9, roughness: 0.4 })));
+      band.position.y = 0.2;
+      root.add(band);
+    }
+    const hole = own(new THREE.MeshStandardMaterial({ color: 0x050505, emissive: glow, emissiveIntensity: 0 }));
+    for (let i = 0; i < 4; i += 1) {
+      const h = new THREE.Mesh(holeGeo, hole);
+      const a = (i * Math.PI) / 2;
+      h.position.set(Math.sin(a) * (i % 2 === 0 ? 0.131 : 0.231), 0.36, Math.cos(a) * (i % 2 === 0 ? 0.131 : 0.231));
+      h.rotation.y = a;
+      root.add(h);
+    }
+    const beacon = own(new THREE.SpriteMaterial({ map: m.glow, color: glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.35 }));
+    const sprite = new THREE.Sprite(beacon);
+    sprite.scale.setScalar(1.1);
+    sprite.position.y = 0.4;
+    root.add(sprite);
+    const light = new THREE.PointLight(glow, 0, 5, 1.6);
+    light.position.y = 0.8;
+    root.add(light);
+    group.add(root);
+    return { lit: 0, mat, hole, beacon, sprite, shackle, light, root };
+  });
+
+  // ---- coloured glass: a tinted block in a brass frame ---------------------
+  const paneGeo = keep(new THREE.BoxGeometry(0.5, 0.5, 0.5));
+  const rimGeo = keep(new THREE.BoxGeometry(0.58, 0.06, 0.58));
+  const filterMats: THREE.MeshStandardMaterial[] = [];
+  for (const f of board.filters) {
+    const root = new THREE.Group();
+    root.position.copy(at(f.col, f.row));
+    const mat = own(new THREE.MeshStandardMaterial({ color: HUE_GLOW[f.hue], emissive: HUE_GLOW[f.hue], emissiveIntensity: 0.35, transparent: true, opacity: 0.55, roughness: 0.1, depthWrite: false }));
+    filterMats.push(mat);
+    const pane = new THREE.Mesh(paneGeo, mat);
+    pane.position.y = BEAM_Y;
+    root.add(pane);
+    for (const y of [BEAM_Y - 0.28, BEAM_Y + 0.28]) {
+      const rim = new THREE.Mesh(rimGeo, m.brass);
+      rim.position.y = y;
+      rim.castShadow = shadows;
+      root.add(rim);
+    }
+    group.add(root);
   }
-  lock.add(holeFaces);
-  // A faint beacon over the lock so the goal is always easy to find.
-  const beaconMat = own(new THREE.SpriteMaterial({ map: m.glow, color: 0x6fe3c4, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.35 }));
-  const beacon = new THREE.Sprite(beaconMat);
-  beacon.scale.setScalar(1.1);
-  beacon.position.y = 0.4;
-  lock.add(beacon);
-  const lockLight = new THREE.PointLight(0x6fe3c4, 0, 5, 1.6);
-  lockLight.position.y = 0.8;
-  lock.add(lockLight);
-  group.add(lock);
+
+  // ---- doors: iron bars that sink into the floor while the eyes are lit ----
+  const barGeo = keep(new THREE.BoxGeometry(0.08, 0.9, 0.08));
+  const lintelGeo = keep(new THREE.BoxGeometry(0.96, 0.08, 0.96));
+  const ironMat = own(new THREE.MeshStandardMaterial({ color: 0x3c3640, metalness: 0.7, roughness: 0.5, emissive: LOCK_GLOW, emissiveIntensity: 0 }));
+  const doorGates: THREE.Group[] = [];
+  for (const d of board.doors) {
+    const root = new THREE.Group();
+    root.position.copy(at(d.col, d.row));
+    const gate = new THREE.Group();
+    for (let i = 0; i < 4; i += 1) {
+      for (let j = 0; j < 4; j += 1) {
+        if (i !== 0 && i !== 3 && j !== 0 && j !== 3) continue;
+        const bar = new THREE.Mesh(barGeo, ironMat);
+        bar.position.set(-0.36 + i * 0.24, 0.45, -0.36 + j * 0.24);
+        bar.castShadow = shadows;
+        gate.add(bar);
+      }
+    }
+    const lintel = new THREE.Mesh(lintelGeo, ironMat);
+    lintel.position.y = 0.92;
+    gate.add(lintel);
+    root.add(gate);
+    doorGates.push(gate);
+    group.add(root);
+  }
+
+  // ---- eyes: a ring on the floor with a crystal that wakes when lit --------
+  const ringGeo = keep(new THREE.TorusGeometry(0.3, 0.05, 8, 28).rotateX(Math.PI / 2));
+  const crystalGeo = keep(new THREE.OctahedronGeometry(0.13));
+  const eyeMats: THREE.MeshStandardMaterial[] = [];
+  const eyeCrystals: THREE.Mesh[] = [];
+  for (const e of board.eyes) {
+    const root = new THREE.Group();
+    root.position.copy(at(e.col, e.row));
+    const ring = new THREE.Mesh(ringGeo, m.brass);
+    ring.position.y = 0.05;
+    root.add(ring);
+    const mat = own(new THREE.MeshStandardMaterial({ color: 0x1b2a2a, emissive: LOCK_GLOW, emissiveIntensity: 0.2, roughness: 0.2 }));
+    eyeMats.push(mat);
+    const crystal = new THREE.Mesh(crystalGeo, mat);
+    crystal.position.y = BEAM_Y + 0.22;
+    root.add(crystal);
+    eyeCrystals.push(crystal);
+    group.add(root);
+  }
 
   // ---- the turning pieces -------------------------------------------------
   const baseGeo = keep(new THREE.CylinderGeometry(0.4, 0.44, 0.1, 28));
@@ -198,6 +284,9 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
   const frameGeo = keep(new THREE.BoxGeometry(0.8, 0.06, 0.08));
   const prismGeo = keep(new THREE.CylinderGeometry(0.34, 0.34, 0.5, 3));
   const faceGeo = keep(new THREE.PlaneGeometry(0.5, 0.42));
+  const postGeo = keep(new THREE.BoxGeometry(0.06, 0.6, 0.08));
+  const gemGeo = keep(new THREE.SphereGeometry(0.05, 10, 8));
+  const halfMat = own(new THREE.MeshStandardMaterial({ color: 0xcfe9ff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.45, side: THREE.DoubleSide, envMapIntensity: 1.5 }));
   const pieces: PieceView[] = board.pieces.map((p, i) => {
     const root = new THREE.Group();
     root.position.copy(at(p.col, p.row));
@@ -222,9 +311,24 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
         pivot.add(f);
       }
       accent = own(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffc46b, emissiveIntensity: 0 }));
-      const gem = new THREE.Mesh(keep(new THREE.SphereGeometry(0.05, 10, 8)), accent);
+      const gem = new THREE.Mesh(gemGeo, accent);
       gem.position.y = 0.33;
       pivot.add(gem);
+      angle = mirrorAngle(setting);
+    } else if (p.kind === 'splitter') {
+      // A half-silvered pane in an open frame of two posts: light shows through it.
+      const pane = new THREE.Mesh(mirrorGeo, halfMat);
+      pivot.add(pane);
+      accent = own(new THREE.MeshStandardMaterial({ color: 0x1c2a33, emissive: 0x8fd8ff, emissiveIntensity: 0 }));
+      for (const x of [-0.4, 0.4]) {
+        const post = new THREE.Mesh(postGeo, m.brass);
+        post.position.x = x;
+        post.castShadow = shadows;
+        pivot.add(post);
+      }
+      const f = new THREE.Mesh(frameGeo, accent);
+      f.position.y = 0.3;
+      pivot.add(f);
       angle = mirrorAngle(setting);
     } else {
       const prism = new THREE.Mesh(prismGeo, m.glass);
@@ -249,50 +353,74 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
     }
     pivot.rotation.y = angle;
     group.add(root);
-    return { pivot, base, target: angle, angle, accent };
+    return { pivot, base, target: angle, angle, accent, kick: 0 };
   });
 
-  // ---- the beam: a bright core in a soft sleeve ---------------------------
-  const coreMat = own(new THREE.MeshBasicMaterial({ color: 0xfff1cf }));
-  const sleeveMat = own(new THREE.MeshBasicMaterial({ color: 0xffa645, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false }));
+  // ---- the beam: a bright core in a soft sleeve, one look per hue ---------
+  const coreMats = HUE_CORE.map((c) => own(new THREE.MeshBasicMaterial({ color: c })));
+  const sleeveMats = HUE_GLOW.map((c) => own(new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const sparkMats = HUE_GLOW.map((c) => own(new THREE.SpriteMaterial({ map: m.glow, color: c, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
   const coreGeo = keep(new THREE.CylinderGeometry(0.035, 0.035, 1, 8, 1, true).rotateZ(Math.PI / 2));
   const sleeveGeo = keep(new THREE.CylinderGeometry(0.11, 0.11, 1, 12, 1, true).rotateZ(Math.PI / 2));
   const segments: Array<{ core: THREE.Mesh; sleeve: THREE.Mesh }> = [];
-  const spark = new THREE.Sprite(own(new THREE.SpriteMaterial({ map: m.glow, color: 0xffd28a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
-  spark.scale.setScalar(0.7);
-  group.add(spark);
+  const sparks: THREE.Sprite[] = [];
   const hits: THREE.Sprite[] = [];
   const hitMat = own(new THREE.SpriteMaterial({ map: m.glow, color: 0xffc070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }));
   let touched: number[] = [];
-  let beamLength = 0;
+  let locksLit: boolean[] = board.locks.map(() => false);
+  let eyesLit: boolean[] = board.eyes.map(() => false);
+  let doorsOpen = false;
+  let doorLift = 0;
+  /** Grows from 0 to 1 each time the beam changes, so new light visibly runs out from the lantern. */
+  let grow = 1;
+  let segStart: number[] = [];
+  let segLen: number[] = [];
+  let reach = 1;
 
+  const hueOf = (h: Hue): number => h;
   const setBeam = (trace: Trace) => {
-    const pts = trace.points;
-    while (segments.length < pts.length - 1) {
-      const core = new THREE.Mesh(coreGeo, coreMat);
-      const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
+    const segs = trace.segments;
+    while (segments.length < segs.length) {
+      const core = new THREE.Mesh(coreGeo, coreMats[0]);
+      const sleeve = new THREE.Mesh(sleeveGeo, sleeveMats[0]);
       group.add(core, sleeve);
       segments.push({ core, sleeve });
     }
-    beamLength = 0;
+    // Distance from the lantern to the start of each segment, so the light can be drawn growing outward.
+    segStart = [];
+    segLen = [];
+    const ends = new Map<string, number>();
+    ends.set(`${board.lantern.col},${board.lantern.row}`, 0);
+    reach = 0;
+    segs.forEach((sg) => {
+      const from = ends.get(`${sg.ax},${sg.az}`) ?? 0;
+      const len = Math.abs(sg.bx - sg.ax) + Math.abs(sg.bz - sg.az);
+      segStart.push(from);
+      segLen.push(len);
+      ends.set(`${sg.bx},${sg.bz}`, from + len);
+      reach = Math.max(reach, from + len);
+    });
     segments.forEach((s, i) => {
-      const on = i < pts.length - 1;
+      const on = i < segs.length;
       s.core.visible = on;
       s.sleeve.visible = on;
       if (!on) return;
-      const a = at(pts[i].x, pts[i].z, BEAM_Y);
-      const b = at(pts[i + 1].x, pts[i + 1].z, BEAM_Y);
-      const len = a.distanceTo(b);
-      beamLength += len;
-      for (const mesh of [s.core, s.sleeve]) {
-        mesh.position.copy(a).add(b).multiplyScalar(0.5);
-        mesh.scale.set(Math.max(0.001, len), 1, 1);
-        mesh.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
-      }
+      const sg = segs[i];
+      s.core.material = coreMats[hueOf(sg.hue)];
+      s.sleeve.material = sleeveMats[hueOf(sg.hue)];
     });
-    const end = pts[pts.length - 1];
-    spark.position.copy(at(end.x, end.z, BEAM_Y));
-    spark.visible = !trace.lit;
+    while (sparks.length < trace.ends.length) {
+      const sp = new THREE.Sprite(sparkMats[0]);
+      group.add(sp);
+      sparks.push(sp);
+    }
+    sparks.forEach((sp, i) => {
+      sp.visible = i < trace.ends.length;
+      if (!sp.visible) return;
+      const e = trace.ends[i];
+      sp.material = sparkMats[hueOf(e.hue)];
+      sp.position.copy(at(e.x, e.z, BEAM_Y));
+    });
     while (hits.length < trace.touched.length) {
       const h = new THREE.Sprite(hitMat);
       h.scale.setScalar(0.9);
@@ -307,31 +435,80 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
       }
     });
     touched = trace.touched;
+    locksLit = trace.locksLit;
+    eyesLit = trace.eyesLit;
+    doorsOpen = trace.doorsOpen;
+    grow = kit.reducedMotion ? reach : 0;
+    pending = segs;
+  };
+  let pending: Trace['segments'] = [];
+  const placeBeam = () => {
+    pending.forEach((sg, i) => {
+      const s = segments[i];
+      const shown = Math.max(0, Math.min(segLen[i], grow - segStart[i]));
+      const on = shown > 0.001;
+      s.core.visible = on;
+      s.sleeve.visible = on;
+      if (!on) return;
+      const a = at(sg.ax, sg.az, BEAM_Y);
+      const full = at(sg.bx, sg.bz, BEAM_Y);
+      const b = a.clone().lerp(full, segLen[i] > 0 ? shown / segLen[i] : 1);
+      const len = a.distanceTo(b);
+      for (const mesh of [s.core, s.sleeve]) {
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.scale.set(Math.max(0.001, len), 1, 1);
+        mesh.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+      }
+    });
+    const done = grow >= reach;
+    for (const sp of sparks) if (!done) sp.scale.setScalar(0.001);
   };
 
   const update = (dt: number, time: number, open: number) => {
     const k = 1 - Math.exp(-dt * 14);
+    if (grow < reach) {
+      grow = Math.min(reach, grow + dt * 34);
+      placeBeam();
+    }
     pieces.forEach((p, i) => {
       p.angle += (p.target - p.angle) * k;
       p.pivot.rotation.y = p.angle;
+      p.kick = Math.max(0, p.kick - dt * 3.5);
+      p.pivot.position.y = BEAM_Y + Math.sin(p.kick * Math.PI) * 0.08;
       const on = touched.indexOf(i) >= 0;
-      const want = on ? 2.4 : 0.35;
+      const want = (on ? 2.4 : 0.35) + p.kick * 3;
       p.accent.emissiveIntensity += (want - p.accent.emissiveIntensity) * k;
     });
     const flicker = kit.reducedMotion ? 1 : 0.9 + Math.sin(time * 11) * 0.05 + Math.sin(time * 17.3) * 0.05;
     lanternLight.intensity = 4 * flicker;
     flameMat.emissiveIntensity = 3 * flicker;
     halo.scale.setScalar(1.2 + flicker * 0.15);
-    spark.scale.setScalar(0.55 + Math.sin(time * 9) * 0.08);
-    sleeveMat.opacity = 0.28 + Math.sin(time * 6) * 0.04 + open * 0.15;
-    shackle.position.y = 0.56 + open * 0.16;
-    shackle.rotation.y = open * 1.2;
-    lockMat.emissiveIntensity = open * 0.9;
-    holeMat.emissiveIntensity = 0.8 + open * 2.5 + (kit.reducedMotion ? 0 : Math.sin(time * 2.5) * 0.3);
-    beaconMat.opacity = 0.25 + open * 0.5 + (kit.reducedMotion ? 0 : Math.sin(time * 2.5) * 0.08);
-    beacon.scale.setScalar(1.1 + open * 1.2);
-    lockLight.intensity = open * 6;
-    lock.rotation.y = open * Math.sin(time * 2) * 0.05;
+    if (grow >= reach) for (const sp of sparks) sp.scale.setScalar(0.55 + Math.sin(time * 9) * 0.08);
+    const pulse = 0.28 + Math.sin(time * 6) * 0.04 + open * 0.15;
+    for (const sm of sleeveMats) sm.opacity = pulse;
+    const wave = kit.reducedMotion ? 0 : Math.sin(time * 2.5);
+    locks.forEach((l, i) => {
+      const lit = locksLit[i] && grow >= reach ? 1 : 0;
+      l.lit += (lit - l.lit) * k;
+      l.shackle.position.y = 0.56 + open * 0.16;
+      l.shackle.rotation.y = open * 1.2;
+      l.mat.emissiveIntensity = l.lit * 0.5 + open * 0.5;
+      l.hole.emissiveIntensity = 0.8 + l.lit * 1.5 + open * 1.5 + wave * 0.3;
+      l.beacon.opacity = 0.25 + l.lit * 0.25 + open * 0.4 + wave * 0.08;
+      l.sprite.scale.setScalar(1.1 + l.lit * 0.4 + open * 1);
+      l.light.intensity = l.lit * 2.5 + open * 4;
+      l.root.rotation.y = open * Math.sin(time * 2) * 0.05;
+    });
+    eyeMats.forEach((mt, i) => {
+      const want = eyesLit[i] && grow >= reach ? 3 : 0.2 + (wave + 1) * 0.1;
+      mt.emissiveIntensity += (want - mt.emissiveIntensity) * k;
+      eyeCrystals[i].rotation.y += dt * (eyesLit[i] ? 2.5 : 0.4);
+    });
+    const lift = doorsOpen && grow >= reach ? 1 : 0;
+    doorLift += (lift - doorLift) * (1 - Math.exp(-dt * 7));
+    for (const g of doorGates) g.position.y = -doorLift * 0.86;
+    ironMat.emissiveIntensity = doorLift * 0.6;
+    for (const fm of filterMats) fm.emissiveIntensity = 0.35 + (wave + 1) * 0.05;
   };
 
   return {
@@ -348,7 +525,6 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
       if (floorMat.map) floorMat.map.dispose();
       walls.dispose();
       pillars.dispose();
-      void beamLength;
     },
   };
 }

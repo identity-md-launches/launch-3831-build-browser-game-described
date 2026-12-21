@@ -2,7 +2,7 @@
 // a low room drone with a soft beam hum, and an effect for every move.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'select' | 'turn' | 'turnBack' | 'undo' | 'restart' | 'nothing' | 'unlock' | 'win' | 'enter';
+export type SoundName = 'select' | 'turn' | 'turnBack' | 'undo' | 'restart' | 'nothing' | 'unlock' | 'win' | 'enter' | 'door' | 'doorShut' | 'lockLit' | 'refused';
 
 export interface Sound {
   play(name: SoundName): void;
@@ -158,6 +158,23 @@ export function createSound(kit: Kit): Sound {
           break;
         case 'win':
           [0, 7, 12, 16, 19, 24, 28, 31].forEach((n, i) => bell(n + 7, t + i * 0.14, 0.11));
+          break;
+        case 'door':
+          thump(t, 260, 0.4, 0.6);
+          tone(note(-17), t, 0.5, 0.12, 'sawtooth', note(-12));
+          bell(5, t + 0.25, 0.06);
+          break;
+        case 'doorShut':
+          thump(t, 300, 0.25, 0.6);
+          tone(note(-12), t, 0.3, 0.1, 'sawtooth', note(-19));
+          break;
+        case 'lockLit':
+          bell(12, t, 0.08);
+          bell(19, t + 0.1, 0.07);
+          break;
+        case 'refused':
+          tone(note(-1), t, 0.12, 0.06, 'square');
+          tone(note(-2), t + 0.12, 0.16, 0.05, 'square');
           break;
         case 'enter':
           bell(0, t, 0.08);

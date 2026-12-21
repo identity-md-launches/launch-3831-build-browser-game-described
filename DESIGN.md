@@ -1,6 +1,6 @@
 # LOCKS FRFR: design
 
-LOCKS FRFR is a calm 3D light puzzle. Each sealed room is lit by a single lantern. The player turns mirrors and prisms until the beam reaches the lock. The look is a dark stone hall at night: one warm beam of light, cool moonlight from above, and a teal glow on the lock. Everything is generated in code.
+LOCKS FRFR is a calm 3D light puzzle. Each sealed room is lit by a single lantern. Across eight rooms the player turns mirrors, prisms and splitters, tints the beam with coloured glass, and keeps eyes lit to hold doors open, until every lock in the room is lit. The look is a dark stone hall at night: one warm beam of light, cool moonlight from above, and a teal glow on the lock. Everything is generated in code.
 
 The game runs inside the protected Tokies kit. The kit (`src/platform/**`, `index.html`) owns every page element: the title, pause, settings, controls and end screens, the HUD read-outs, the touch buttons, and their fonts and CSS. The game supplies the 3D world, the text and three theme colours. This document covers both parts, and says which one owns each rule.
 
@@ -24,6 +24,10 @@ Scene colours (all in `src/game/stage.ts` and `src/game/room.ts`):
 - Goal: the lock's keyholes, beacon and light are teal, `0x6fe3c4`. Teal is used for the goal and nothing else.
 - Selection: the cursor brackets are cyan, `0x7fe3ff`. Cyan is used for the player's selection and nothing else.
 - Pieces: brushed brass (a canvas texture), silver mirror faces `0xe8f0ff`, and pale blue glass prisms `0x9fd8ff`. A piece's accent glows amber `0xffc46b` while the beam touches it.
+- Light hues (`HUE_CORE` / `HUE_GLOW` in `src/game/room.ts`): white `0xfff1cf` / `0xffa645` (the lantern's own), red `0xffd0c4` / `0xff3b2a`, green `0xd6ffd8` / `0x34e86a`, blue `0xd4e2ff` / `0x3d7bff`. A beam segment takes the hue it carries; a spark at a dead end takes it too.
+- Coloured glass: a translucent block in its hue (opacity 0.55) between two brass rims. Coloured locks carry a band of their hue; a plain lock glows teal `0x6fe3c4`.
+- Splitters: a pale half-silvered pane `0xcfe9ff` (opacity 0.45) between two brass posts, with a cyan `0x8fd8ff` top bar that glows when lit.
+- Doors: dark iron bars `0x3c3640` that glow teal as they sink. Eyes: a brass floor ring with a dark crystal that glows teal and spins while lit.
 
 Rule: warm means light, teal means the goal, cyan means the player's choice. Do not give a fourth meaning to one of these hues.
 
@@ -60,8 +64,10 @@ Depth comes from real 3D: shadow-casting walls, pillars and pieces (shadows are 
 
 | Component | Source | Notes |
 | --- | --- | --- |
-| Beam tracer | `src/game/beam.ts` (`trace`, `bend`) | Pure logic with no Three.js. Directions are 0 east, 1 south, 2 west, 3 north. A mirror has 2 settings (`/`, `\`). A prism has 4 (the way its bright face looks) and swallows light that arrives on that face. |
-| Room data | `src/game/levels.ts` (`LEVELS`, `parseLevel`) | Rooms are drawn as text: `.` floor, `#` pillar, `L` lantern, `K` lock, `/` `\` mirrors, `e s w n` prisms. `par` is the fewest turns, checked by a breadth-first solver. |
+| Beam tracer | `src/game/beam.ts` (`trace`, `bend`, `filtered`) | Pure logic with no Three.js. Directions are 0 east, 1 south, 2 west, 3 north. A mirror has 2 settings (`/`, `\`). A prism has 4 (the way its bright face looks) and swallows light that arrives on that face. A splitter has 2 and sends light both straight on and turned, so a trace is a set of coloured segments. Glass tints white light and stops other colours. Doors open only if every eye is lit with them shut and stays lit with them open. |
+| Room data | `src/game/levels.ts` (`LEVELS`, `parseLevel`) | Eight rooms drawn as text: `.` floor, `#` pillar, `L` lantern, `K` lock (colour from `locks`), `/` `\` mirrors, `e s w n` prisms, `Z` `N` splitters, `R G B` glass, `D` door, `o` eye. `par` is the fewest turns, checked by a solver; each room's solution is a comment beside it. |
+| HUD | `src/game/index.ts` (`goalFor`, `metersFor`, `countersFor`, `retrace`) | Objective "Room N: light the red lock"; meters `Lock lit`/`Locks lit` and `Door open`; counters Room, Turns, Fewest, Score; notices for doors, half-lit rooms, wrong colours and undo. |
+| Feedback | `src/game/room.ts` (`placeBeam`, `update`) | A turned piece hops and flashes (`kick`); new light runs out from the lantern at 34 cells a second (instant with reduced motion); locks glow while lit; doors sink; eyes spin. |
 | Room view | `src/game/room.ts` (`buildRoom`) | Builds the floor, walls, pieces, lantern, lock and beam for one board. Pieces ease toward their target angle. `dispose()` frees each room before the next is built. |
 | Stage | `src/game/stage.ts` (`buildStage`) | Things every room shares: lights, the hall, dust, shared materials and the cursor. |
 | Picker | `src/game/picker.ts` | Move or look jumps the cursor to the nearest piece in that direction. One key press makes one hop, and holding repeats after 0.34 s and then every 0.17 s. |

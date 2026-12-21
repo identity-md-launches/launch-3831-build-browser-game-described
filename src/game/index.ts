@@ -15,7 +15,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, HudLayout, InputState, Kit } from '../platform/kit/types';
 import { createSound } from './audio';
-import { trace, type Board, type Trace } from './beam';
+import { HUE_NAMES, trace, type Board, type Trace } from './beam';
 import { LEVELS, parseLevel } from './levels';
 import { buildRoom, type RoomView } from './room';
 import { buildStage } from './stage';
@@ -63,10 +63,27 @@ function setup(kit: Kit): Game {
     kit.hud.counter('room', 'Room', `${levelIndex + 1} of ${LEVELS.length}`);
     kit.hud.counter('turns', 'Turns', `${turns}`);
     kit.hud.counter('par', 'Fewest', `${LEVELS[levelIndex].par}`);
+    kit.hud.counter('score', 'Score', `${score}`);
+  };
+
+  /** The goal of the room in a few words, naming the colour each lock wants. */
+  const goalFor = (b: Board): string => {
+    const named = b.locks.map((l) => (l.hue === 0 ? 'lock' : `${HUE_NAMES[l.hue]} lock`));
+    const what = b.locks.length === 1 ? `the ${named[0]}` : named.every((n) => n === 'lock') ? 'both locks' : `the ${named.join(' and the ')}`;
+    return `Room ${levelIndex + 1}: light ${what}`;
+  };
+
+  const metersFor = () => {
+    const lit = beam.locksLit.filter((x) => x).length;
+    kit.hud.meter('locks', board.locks.length > 1 ? 'Locks lit' : 'Lock lit', board.locks.length ? lit / board.locks.length : 0);
+    kit.hud.meter('door', 'Door open', board.eyes.length > 0 ? (beam.doorsOpen ? 1 : 0) : null);
   };
 
   const loadLevel = (index: number) => {
     room.dispose();
+    // Meter labels are fixed once made: drop them so each room makes its own.
+    kit.hud.meter('locks', '', null);
+    kit.hud.meter('door', '', null);
     levelIndex = index;
     board = parseLevel(LEVELS[index]);
     settings = board.start.slice();
@@ -84,14 +101,35 @@ function setup(kit: Kit): Game {
     turns = 0;
     undos = 0;
     restarts = 0;
-    kit.hud.objective(`${board.name}: light the lock`);
+    kit.hud.objective(goalFor(board));
     countersFor();
+    metersFor();
     kit.hud.say(board.note, 7);
   };
 
-  const retrace = () => {
+  /** Traces the light again and answers what changed: doors, locks, wrong colours. */
+  const retrace = (speak: boolean) => {
+    const before = beam;
     beam = trace(board, settings);
     room.setBeam(beam);
+    metersFor();
+    if (!speak || beam.lit) return;
+    if (beam.doorsOpen && !before.doorsOpen) {
+      sound.play('door');
+      kit.hud.say('The eye is lit and the door opens.', 2.5);
+    } else if (!beam.doorsOpen && before.doorsOpen) {
+      sound.play('doorShut');
+      kit.hud.say('The eye went dark, so the door shut.', 2.5);
+    } else if (beam.locksLit.some((x, i) => x && !before.locksLit[i])) {
+      sound.play('lockLit');
+      kit.hud.say('One lock is lit. Light the other at the same time.', 2.5);
+    } else if (beam.refused.some((i) => before.refused.indexOf(i) < 0)) {
+      sound.play('refused');
+      const want = board.locks[beam.refused[0]].hue;
+      kit.hud.say(`Wrong colour: that lock opens only to ${HUE_NAMES[want]} light.`, 2.5);
+    } else if (board.doors.length > 0 && beam.eyesLit.every((x) => x) && !beam.doorsOpen && !before.eyesLit.every((x) => x)) {
+      kit.hud.say('The eye is lit, but the door needs the light to stay on it once open.', 3);
+    }
   };
 
   /** Starts a piece turning toward a new setting, the short way round (a mirror turns a quarter). */
@@ -110,7 +148,10 @@ function setup(kit: Kit): Game {
     const par = LEVELS[levelIndex].par;
     const extra = Math.max(0, turns - par);
     if (turns <= par) underPar += 1;
-    score += 600 + Math.max(0, 400 - extra * 40);
+    // Every room is worth more than the last; fewer turns keep more of it.
+    const worth = 500 + levelIndex * 100;
+    score += worth + Math.max(0, 500 - extra * 50);
+    countersFor();
     sound.play('unlock');
     kit.hud.say(turns <= par ? `Unlocked in ${turns} turns. As few as it can be done.` : `Unlocked in ${turns} turns. It can be done in ${par}.`, 4);
   };
@@ -121,10 +162,11 @@ function setup(kit: Kit): Game {
     const from = settings[selected];
     settings[selected] = (((from + by) % piece.states) + piece.states) % piece.states;
     room.pieces[selected].target -= by * (Math.PI / 2);
+    room.pieces[selected].kick = 1;
     turns += 1;
     totalTurns += 1;
     sound.play(by > 0 ? 'turn' : 'turnBack');
-    retrace();
+    retrace(true);
     countersFor();
     if (beam.lit) solve();
   };
@@ -144,8 +186,10 @@ function setup(kit: Kit): Game {
     if (last >= 0) selected = last;
     undos += 1;
     totalUndos += 1;
+    if (last >= 0) room.pieces[last].kick = 0.6;
     sound.play('undo');
-    retrace();
+    retrace(true);
+    kit.hud.say(history.length === 0 ? 'Undone. The room is back as it began.' : `Undone. ${history.length} more to undo.`, 1.8);
   };
 
   const restart = () => {
@@ -162,7 +206,7 @@ function setup(kit: Kit): Game {
     totalRestarts += 1;
     sound.play('restart');
     kit.hud.say('Room reset. Undo brings your turns back.', 3);
-    retrace();
+    retrace(false);
   };
 
   const finish = () => {
@@ -212,7 +256,7 @@ function setup(kit: Kit): Game {
     cursorAt.lerp(target, 1 - Math.exp(-dt * 18));
     stage.cursor.position.copy(cursorAt);
     stage.cursor.visible = !solved;
-    const reach = beam.lit ? 1 : Math.min(1, beam.points.length / 8);
+    const reach = beam.lit ? 1 : Math.min(1, beam.segments.length / 8);
     sound.update(dt, reach, beam.lit);
   };
 
@@ -322,7 +366,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'LOCKS FRFR',
   tagline: 'Bend the lantern light into every lock.',
-  briefing: 'Each sealed room holds a lantern and a lock. Choose a mirror or prism, turn it, and steer the beam until it strikes the lock. Nothing is timed, and any turn can be undone.',
+  briefing: 'Eight sealed rooms, each with a lantern and a lock. Turn mirrors, prisms and splitters, tint the beam with coloured glass, and keep the eye lit to hold doors open. Nothing is timed, and any turn can be undone.',
   theme: { accent: '#ffc46b', ink: '#f6ecdc', surface: '#15121a' },
   actions: { primary: 'Turn', jump: 'Turn back', secondary: 'Undo', use: 'Restart room' },
   setup,
