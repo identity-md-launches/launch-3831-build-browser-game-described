@@ -55,7 +55,8 @@ function setup(kit: Kit): Game {
   let levelIndex = 0;
   let board: Board = parseLevel(LEVELS[0]);
   let settings: number[] = board.start.slice();
-  let history: number[][] = [];
+  /** Each step back: the settings and the turn count before it, so undo gives both back. */
+  let history: Array<{ settings: number[]; turns: number }> = [];
   let room: RoomView = buildRoom(kit, board, stage.materials);
   scene.add(room.group);
   let beam: Trace = trace(board, settings);
@@ -76,6 +77,12 @@ function setup(kit: Kit): Game {
   let score = 0;
   let underPar = 0;
   let hintPending = false;
+  // Turn and Undo act when their button comes back up, and not at all if the
+  // ring moved while it was held: holding a mouse button to drag the ring to
+  // another piece must not turn or undo anything on the way.
+  let armTurn = false;
+  let armUndo = false;
+  let hopped = false;
   const cursorAt = new THREE.Vector3();
 
   // ---- where events happen, for their effects ------------------------------
@@ -216,7 +223,7 @@ function setup(kit: Kit): Game {
 
   const turn = (by: number) => {
     const piece = board.pieces[selected];
-    history.push(settings.slice());
+    history.push({ settings: settings.slice(), turns });
     const from = settings[selected];
     settings[selected] = (((from + by) % piece.states) + piece.states) % piece.states;
     room.pieces[selected].target -= by * (Math.PI / 2);
@@ -231,24 +238,27 @@ function setup(kit: Kit): Game {
   };
 
   const undo = () => {
-    const prev = history.pop();
-    if (!prev) {
+    const step = history.pop();
+    if (!step) {
       sound.play('nothing');
       fx.ring(cursorAt, 0x9a8f86, 0.5, 0.35);
       kit.hud.say('Nothing to undo: the room is as it began.', 2.5);
       return;
     }
+    const prev = step.settings;
     let last = -1;
     prev.forEach((s, i) => {
       if (s !== settings[i]) { animateTo(i, settings[i], s); last = i; }
     });
     settings = prev;
+    turns = step.turns;
     if (last >= 0) selected = last;
     undos += 1;
     totalUndos += 1;
     if (last >= 0) { room.pieces[last].kick = 0.6; turnFx(last, CURSOR); }
     sound.play('undo');
     retrace(true);
+    countersFor();
     kit.hud.say(history.length === 0 ? 'Undone. The room is back as it began.' : `Undone. ${history.length} more to undo.`, 1.8);
   };
 
@@ -260,7 +270,7 @@ function setup(kit: Kit): Game {
       kit.hud.say('The room is already as it began.', 2.5);
       return;
     }
-    history.push(settings.slice());
+    history.push({ settings: settings.slice(), turns });
     settings.forEach((s, i) => {
       if (s === board.start[i]) return;
       animateTo(i, s, board.start[i]);
@@ -269,11 +279,13 @@ function setup(kit: Kit): Game {
     });
     fx.ring(new THREE.Vector3(0, 0.02, 0), CURSOR, Math.max(room.size.w, room.size.d) * 0.55, 0.9);
     settings = board.start.slice();
+    turns = 0;
     restarts += 1;
     totalRestarts += 1;
     sound.play('restart');
-    kit.hud.say('Room reset. Undo brings your turns back.', 3);
+    kit.hud.say('Room reset. Undo puts the pieces back.', 3);
     retrace(false);
+    countersFor();
   };
 
   const finish = () => {
@@ -404,6 +416,8 @@ function setup(kit: Kit): Game {
       score = 0;
       underPar = 0;
       picker.reset();
+      armTurn = false;
+      armUndo = false;
       hintPending = true;
       kit.hud.crosshair(false);
       loadLevel(0);
@@ -431,6 +445,8 @@ function setup(kit: Kit): Game {
             finish();
           }
         }
+        armTurn = false;
+        armUndo = false;
         animate(dt);
         return;
       }
@@ -439,19 +455,29 @@ function setup(kit: Kit): Game {
         const how = input.device === 'touch'
           ? 'Drag or use the stick to choose a piece, then tap Turn.'
           : input.device === 'gamepad'
-            ? 'The sticks choose a piece. RT turns it, LT undoes, X restarts the room.'
-            : 'Arrows or WASD choose a piece. F or click turns it, G undoes, E restarts the room.';
+            ? 'The sticks choose a piece. RT turns it, A turns it back, LT undoes, X restarts the room.'
+            : 'Arrows, WASD or moving the mouse choose a piece. F or click turns the ringed piece, Space turns it back, G or right-click undoes, E restarts the room.';
         kit.hud.say(`${how} ${board.note}`, 9);
       }
       const moved = picker.step(dt, input, board, selected);
       if (moved !== selected) {
         selected = moved;
+        hopped = true;
         sound.play('select');
         fx.ring(pieceAt(selected, 0.11), CURSOR, 0.55, 0.3);
       }
-      if (input.pressed('primary')) turn(1);
+      if (input.pressed('primary') || input.pressed('secondary')) {
+        if (!armTurn && !armUndo) hopped = false;
+        if (input.pressed('primary')) armTurn = true;
+        if (input.pressed('secondary')) armUndo = true;
+      }
+      const turnUp = armTurn && !input.held('primary');
+      const undoUp = armUndo && !input.held('secondary');
+      if (turnUp) armTurn = false;
+      if (undoUp) armUndo = false;
+      if (turnUp && !hopped) turn(1);
+      else if (undoUp && !hopped) undo();
       else if (input.pressed('jump')) turn(-1);
-      else if (input.pressed('secondary')) undo();
       else if (input.pressed('use')) restart();
       animate(dt);
     },

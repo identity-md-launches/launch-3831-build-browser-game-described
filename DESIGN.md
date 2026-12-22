@@ -74,7 +74,7 @@ Depth comes from real 3D: shadow-casting walls, pillars and pieces (shadows are 
 | Sound | `src/game/audio.ts` | A drone, air and a beam hum that rises as the beam travels further. Effects: select, turn, turn back, undo, restart, nothing-to-do, unlock, win and enter. |
 | Textures | `src/game/textures.ts` | Flagstone, brick, brass and glow, drawn on `kit.canvas2d`. |
 
-Actions: `primary` Turn, `jump` Turn back, `secondary` Undo, `use` Restart room. Undo takes back one turn or one restart. Restart can itself be undone.
+Actions: `primary` Turn, `jump` Turn back, `secondary` Undo, `use` Restart room. Undo takes back one turn or one restart. Restart can itself be undone. The `Turns` counter is stored with each undo step, so undo gives turns back and a restart sets the count to 0. Turn and Undo act on release, and a hold that moved the ring is cancelled. The beam is placed as soon as it is traced (`setBeam` calls `placeBeam`), so it shows at once with reduced motion.
 
 ## Do's and Don'ts
 

@@ -43,7 +43,9 @@ It is built on the Tokies game template: Vite + Three.js, with a protected platf
 | Undo | G or right click | Undo | LT |
 | Restart room | E | Restart room | X |
 
-Undo takes back one turn or one restart, so a restart can be undone too. The `Fewest` counter shows the least number of turns that open the room. Finishing in fewer turns scores more, but every finish counts.
+Undo takes back one turn or one restart, so a restart can be undone too. The `Turns` counter is the number of turns behind the room as it stands now: undo gives a turn back, and a restart sets it to 0 (undoing the restart brings the count back with the pieces). So an explored and undone turn never costs the fewest-turns result. The `Fewest` counter shows the least number of turns that open the room. Finishing in fewer turns scores more, but every finish counts. The end screen's `Turns` line still counts every turn made in the run.
+
+Turn and Undo act when their button or key comes back up. If the ring moved to another piece while the button was held, nothing happens. Holding a mouse button to drag the ring (where the browser will not capture the mouse) therefore never turns or undoes anything on the way. The kit gives the game relative mouse motion, not a pointer position, so the mouse moves the ring from piece to piece and a click turns the ringed piece, wherever on screen the click lands. The first-room hint says so.
 
 ## Install, preview, rebuild
 
@@ -87,6 +89,22 @@ The committed `dist/index.html` was made by an equivalent script. The only diffe
 - `src/platform/**`, `scan/`, `index.html` and the configs are protected template files and are unchanged. See [TEMPLATE_RULES.md](TEMPLATE_RULES.md).
 
 `snapshot()` reports `score`, `progress` (rooms solved / rooms, never going down) and `health` (always 1). It also reports `stats`: `level`, `levels`, `solved`, `moves`, `par`, `undos`, `restarts`, `totalMoves` and `totalUndos`.
+
+## Validation (stage 3 revision: reviewer findings)
+
+These ran on this machine against the revised source. The browser is Playwright headless Chromium (SwiftShader), installed outside the repository, serving the built `dist/`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Source check + production build | `npm run build` | `source check: src/game is clean (10 files)`, then `vite build` succeeded (one JS chunk, about 809 kB). The share metadata in `dist/index.html` was put back, with only the script name changed. |
+| Typecheck | `npx tsc --noEmit -p .` | No errors. |
+| Reduced-motion beam, outside the browser | esbuild bundle of the real `buildRoom`, `parseLevel(LEVELS[0])` and `trace`, then `setBeam` and 120 `update` calls | **Before the fix** (`HEAD` `room.ts`): with `reducedMotion` on, no beam mesh was placed on the path. **After:** both modes give a segment at (-2, 0.42, 0) of length 2 and one at (-1, 0.42, -1.25) of length 2.5 turned 1.57, which is the traced path (0,2)>(2,2)>(2,-0.5). |
+| Reduced-motion beam, in the browser | Playwright with `reducedMotion: 'reduce'` at 1280x720 | The screenshot shows the beam from the lantern to the mirror and then north to the wall. F redraws it. |
+| Turns follow undo and restart | Playwright, keyboard, room 1 | F gives Turns 1, and G brings it back to 0. F then E gives 0, G gives 1, and G again gives 0. Space then G gives 1, then 0. After an undone turn and a restart, solving room 1 with its 4 turns reads "Unlocked in 4 turns. As few as it can be done." with a score of 1000. |
+| Mouse (pointer captured) | Playwright, with presses held 80 ms | A click turns the ringed piece (Turns 1), and a right click undoes it (0). Moving the mouse right hops the ring to the next mirror (screenshot), and a click then turns that piece. Holding the left button while the ring hops, then letting go, turns nothing (Turns stays 0). Holding the right button while the ring hops undoes nothing. |
+| First-room hint | Same script | Reads "Arrows, WASD or moving the mouse choose a piece. F or click turns the ringed piece, Space turns it back, G or right-click undoes, E restarts the room. ..." No page errors in any run. |
+
+Not performed in this revision: a full 8-room play-through (the stage 3 one below ran on the earlier source, and the rule and level code it used is unchanged apart from the turn count), a real phone, a real controller, and real-GPU frame rates.
 
 ## Validation (stage 3, final build)
 
@@ -146,7 +164,7 @@ Scope: the game's own surfaces, meaning the 3D scene, the HUD text it sends thro
 
 Findings, fixes and limitations:
 
-1. **MEDIUM, writing/accessibility:** the controls were named only on the kit's Controls screen (`src/game/index.ts`, `update`). **Fixed:** when the first room opens, the game now names the controls in the player's own device terms (keyboard, touch or controller) next to the room note. Rechecked in the final play-through: the HUD showed "Arrows or WASD choose a piece. F or click turns it, G undoes, E restarts the room…".
+1. **MEDIUM, writing/accessibility:** the controls were named only on the kit's Controls screen (`src/game/index.ts`, `update`). **Fixed:** when the first room opens, the game now names the controls in the player's own device terms (keyboard, touch or controller) next to the room note. Rechecked in the final play-through: the HUD showed "Arrows or WASD choose a piece. F or click turns it, G undoes, E restarts the room…". (Revised after review to name Turn back, the mouse and right-click as well.)
 2. **MEDIUM, colors/UI:** mirrors rendered black, and the room was too dark to read (first desktop screenshot; `src/game/stage.ts`). **Fixed:** added a generated `RoomEnvironment` reflection, raised the hemisphere and key lights, and gave the lock a teal beacon that is always on (`src/game/room.ts`). Rechecked on screenshots.
 3. **MEDIUM, UI:** the phone (low quality, no bloom) rendered dim (`src/game/index.ts:30`). **Fixed:** exposure is 1.5 on `low` quality. Not re-screenshotted after the fix.
 4. **MEDIUM, interaction:** the picker jumped to steep diagonal pieces before the piece straight ahead (`src/game/picker.ts`, `neighbour`). **Fixed:** steep candidates now score much worse. Rechecked: the full room 2 path chooses the expected pieces.

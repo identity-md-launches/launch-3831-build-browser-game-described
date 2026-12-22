@@ -444,6 +444,9 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
     doorsOpen = trace.doorsOpen;
     grow = kit.reducedMotion ? reach : 0;
     pending = segs;
+    // Lay the beam out now: with reduced motion it is already at full reach,
+    // so update() will not grow it and nothing else would place it.
+    placeBeam();
   };
   let pending: Trace['segments'] = [];
   const placeBeam = () => {
