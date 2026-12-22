@@ -2,7 +2,7 @@
 
 A 3D light puzzle for the browser. Turn mirrors and prisms to carry a lantern's beam to the lock in each sealed room. There is no timer and no way to lose, and any move can be undone.
 
-This is **stage 2 of 3**: the full set of eight hand-built rooms. Each brings in a new idea or combines earlier ones, and the fewest turns rise every room.
+This is **stage 3 of 3, the finished game**: eight hand-built rooms, each bringing in a new idea or combining earlier ones, with the fewest turns rising every room. The rooms stand in a ruined, firelit hall, with effects on every event and a generated music bed.
 
 | Room | Name | New idea | Fewest turns |
 | --- | --- | --- | --- |
@@ -24,6 +24,14 @@ Solving a room leads straight to the next after a short pause. Solving room 8 ca
 **Feedback.** A turned piece hops and flashes. New light runs out from the lantern along its path rather than appearing at once. Beams take the colour of the glass they passed. Locks glow while lit and open their shackles when the room is solved. Doors sink into the floor while open. Eyes spin and glow while lit. Every event has its own generated sound.
 
 It is built on the Tokies game template: Vite + Three.js, with a protected platform kit. The game itself is only `src/game`.
+
+## Look and sound (stage 3)
+
+- **Hall and atmosphere** (`src/game/stage.ts`): the room stands in a dark hall of broken, fluted stone columns (`columnTexture`), with fallen capitals and scattered rubble. Two iron braziers burn on the near side, each with a flickering flame, glowing coals and (above `low` quality) a warm point light. Faint moonlight shafts fall the way the shadow-casting key light comes. There is also fog, and dust drifting through the light. The near wall is a low kerb, so it never hides the last row of the board.
+- **Effects** (`src/game/effects.ts`): pooled sparks, soft puffs and spreading floor rings. Each event has its own: a turn throws gold sparks and a ring, undo and restart a cyan ring, a lit lock a burst in its colour, a refused lock a red puff, a door opening or shutting a puff of dust (plus a teal ring when it opens), and an unlock a large burst, a double ring and a brief brightening of the view. Glittering motes drift along the beam in its colour, and embers rise from the braziers. After the last lock, bursts of coloured light go off over the hall behind the end screen.
+- **Room changes** (`src/game/index.ts`): a solved room sinks into the floor with a grinding rumble, and the next rises into place with a ring of light and a puff of dust.
+- **Sound** (`src/game/audio.ts`, all oscillators and noise into `kit.audio.out`): a drone that moves to a new chord each room, wind that swells and falls, and a slow music box of pentatonic bells (with an echo) that grows busier as the beam nears the lock and runs quickly while the room is open. There is also a beam hum, a generated reverb, and a sound for every action and event.
+- **Settings respected:** `kit.quality` scales the particle pools and emission, shadows, the brazier lights, the rubble count and bloom (off on `low`). `kit.reducedMotion` turns off the unlock brightening, the room sinking and rising, the flame and light flicker, the camera sway and the pulses. Particles move more slowly.
 
 ## Play
 
@@ -73,13 +81,40 @@ The committed `dist/index.html` was made by an equivalent script. The only diffe
 - `src/game/index.ts` holds the rules of a run: the `GameDefinition`, selection, turn, undo, restart, solving, scoring, the camera, `snapshot()` and `kit.end`.
 - `src/game/beam.ts` is the rules of light (pure logic): mirrors, prisms, splitters, coloured glass, coloured locks, doors and eyes. `src/game/levels.ts` holds the eight rooms, drawn as text, with each solution in a comment.
 - `src/game/room.ts` builds the 3D room. `src/game/stage.ts` builds the hall, lights, dust and cursor.
+- `src/game/effects.ts` holds the pooled sparks, puffs and rings.
 - `src/game/picker.ts` chooses pieces from move or look input. `src/game/audio.ts` and `src/game/textures.ts` make all sound and textures in code.
 - `src/game/items.json` is still `{ "items": [] }`. Nothing is sold, locked or held back.
 - `src/platform/**`, `scan/`, `index.html` and the configs are protected template files and are unchanged. See [TEMPLATE_RULES.md](TEMPLATE_RULES.md).
 
 `snapshot()` reports `score`, `progress` (rooms solved / rooms, never going down) and `health` (always 1). It also reports `stats`: `level`, `levels`, `solved`, `moves`, `par`, `undos`, `restarts`, `totalMoves` and `totalUndos`.
 
-## Validation (stage 2, final build)
+## Validation (stage 3, final build)
+
+These ran on this machine against the final source. The browser is Playwright 1.66 headless Chromium with SwiftShader (software WebGL), installed outside the repository.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Publisher source check + production build | `npm run build` | `source check` passed (10 files), then `vite build` succeeded: one JS chunk (about 810 kB), one CSS file. Share metadata was put back into `dist/index.html` (same tags as stage 2, with the new asset names). |
+| Typecheck | `npx tsc --noEmit -p .` | No errors. |
+| **Full play-through, start to finish (keyboard)** | Scratch Playwright script at 400x300 | **Passed.** Key sequences came from a scratch solver run on the game's own `beam`, `levels` and `picker`. Start-of-room checks: G gives "Nothing to undo", E gives "already as it began", F turns, E resets, G undoes the reset and then the turn. All **8 rooms opened in order** at the fewest turns (rooms 2 to 8 report "As few as it can be done"). The `Door open` meter appears in rooms 6 to 8, and room 8 reads "light the red lock and the blue lock". The end screen shows "Every lock is open", score 10,750, 8 of 8 rooms and 68 turns. No page errors. Took 165 s. |
+| Layout at 1280x720, 390x844 (touch), 844x390 (touch) | Scratch Playwright script | Objective, meters, counters, notice, pause and touch buttons are all inside the view, and nothing scrolls (scroll size equals the viewport). The game draws nothing on `hud.canvas`: the camera fits the room into `layout().free`. Screenshots were checked: the room clears the touch buttons on both phone views. A touch tap on **Turn** turned a mirror on the upright and side phone views. |
+| Triangles | WebGL draw calls counted in the page | About **21,700 triangles a frame** at 1280x720 (shadow pass included). |
+| Network | Same script | No request leaves the page's own origin. |
+| Frame rate | Same script | **Not measured on real hardware.** SwiftShader drew 1.5 fps at 1280x720 and 3 to 4 fps on the phone sizes. The scene uses instanced walls, pillars, columns and rubble, pooled particles (one draw each), a 1024 shadow map on medium, and at most 5 point lights. 30 fps on a mid-range laptop is expected but not shown. |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | **Did not complete this stage.** Its first screenshot timed out after 30 s under software WebGL. Stage 2's result (14 of 16, with the two failures in the protected `shell.css`) is the last completed run. |
+
+Stage 3 findings (Better Interface, six domains, against the screenshots above):
+
+1. **HIGH, layout/UI:** the full-height near wall hid the bottom row of pieces (`src/game/room.ts`, `putWall`). **Fixed:** the near wall is now a kerb at 0.32 of the height. Rechecked on the 1280x720 screenshot.
+2. **MEDIUM, UI:** tall hall columns leaned across the view under the steep camera (`src/game/stage.ts`, `placeHall`). **Fixed:** they are now low broken stumps (0.55 to 1.35 high), with fallen capitals.
+3. **MEDIUM, colors:** the brazier coals read as large orange blobs (`src/game/stage.ts`, `coals`). **Fixed:** darker textured coals and a smaller flame.
+4. **LOW, colors:** the moonlight shafts crossed the objective on an upright phone. **Fixed:** opacity lowered to 0.035. The text stays readable on its own dark panel.
+5. **Open, seen only in software WebGL:** for about 10 to 20 frames after each room loads (at game start and between rooms), lit surfaces render very dark while the beam and glows still show. The cause was not found. It also happens with the sink and rise turned off, and pre-compiling shaders (`renderer.compile`) did not change it. It looks like a slow material or program set-up in SwiftShader. It does not affect play (all 8 rooms were solved through it), but it was not checked on a real GPU.
+6. **Out of scope:** the kit's tracked capitals (`src/platform/shell.css`).
+
+Not performed: a real phone, a real controller, a screen reader, and frame rates on real GPU hardware. The design probe did not complete.
+
+## Validation (stage 2, kept for the record)
 
 These ran on this machine against the final source, with these results:
 

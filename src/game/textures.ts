@@ -115,3 +115,56 @@ export function brassTexture(kit: Kit): THREE.CanvasTexture {
     }
   });
 }
+
+/** A shaft of moonlight: bright down the middle, soft at the sides, fading at both ends. */
+export function shaftTexture(kit: Kit): THREE.CanvasTexture {
+  return paint(kit, 128, (g, size) => {
+    const across = g.createLinearGradient(0, 0, size, 0);
+    across.addColorStop(0, 'rgba(255,255,255,0)');
+    across.addColorStop(0.5, 'rgba(255,255,255,1)');
+    across.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = across;
+    g.fillRect(0, 0, size, size);
+    g.globalCompositeOperation = 'destination-in';
+    const along = g.createLinearGradient(0, 0, 0, size);
+    along.addColorStop(0, 'rgba(0,0,0,0)');
+    along.addColorStop(0.35, 'rgba(0,0,0,0.9)');
+    along.addColorStop(0.85, 'rgba(0,0,0,0.6)');
+    along.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = along;
+    g.fillRect(0, 0, size, size);
+  });
+}
+
+/** Pale, veined stone for the hall's columns. */
+export function columnTexture(kit: Kit): THREE.CanvasTexture {
+  const texture = paint(kit, 256, (g, size) => {
+    const rand = seeded(53);
+    g.fillStyle = '#6b6259';
+    g.fillRect(0, 0, size, size);
+    speckle(g, size, rand, 3000, 0.25);
+    for (let i = 0; i < 9; i += 1) {
+      g.strokeStyle = `rgba(30,24,20,${0.15 + rand() * 0.2})`;
+      g.lineWidth = 1 + rand() * 1.5;
+      g.beginPath();
+      let x = rand() * size;
+      let y = 0;
+      g.moveTo(x, y);
+      while (y < size) {
+        y += 12 + rand() * 20;
+        x += (rand() - 0.5) * 18;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    // Damp darkening toward the foot.
+    const foot = g.createLinearGradient(0, 0, 0, size);
+    foot.addColorStop(0, 'rgba(0,0,0,0)');
+    foot.addColorStop(1, 'rgba(10,8,6,0.45)');
+    g.fillStyle = foot;
+    g.fillRect(0, 0, size, size);
+  });
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}

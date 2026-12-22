@@ -39,12 +39,12 @@ export interface RoomView {
   dispose(): void;
 }
 
-const BEAM_Y = 0.42;
+export const BEAM_Y = 0.42;
 
 /** Each hue as a beam core, its glow, and the colour of glass and locks that want it. */
 export const HUE_CORE: readonly number[] = [0xfff1cf, 0xffd0c4, 0xd6ffd8, 0xd4e2ff];
 export const HUE_GLOW: readonly number[] = [0xffa645, 0xff3b2a, 0x34e86a, 0x3d7bff];
-const LOCK_GLOW = 0x6fe3c4;
+export const LOCK_GLOW = 0x6fe3c4;
 const WALL_H = 0.7;
 
 /** Angle of a mirror's face (a turn about y) for a setting. */
@@ -90,9 +90,13 @@ export function buildRoom(kit: Kit, board: Board, m: Materials): RoomView {
   pillars.count = pillarCount;
   const mtx = new THREE.Matrix4();
   let wi = 0;
+  // The near wall (the camera's side) is a low kerb, so it never hides the
+  // last row of the board.
+  const NEAR = 0.32;
   const putWall = (col: number, row: number) => {
-    const p = at(col, row, WALL_H / 2);
-    mtx.makeTranslation(p.x, p.y, p.z);
+    const low = row === board.rows ? NEAR : 1;
+    const p = at(col, row, (WALL_H * low) / 2);
+    mtx.makeScale(1, low, 1).setPosition(p.x, p.y, p.z);
     walls.setMatrixAt(wi, mtx);
     wi += 1;
   };

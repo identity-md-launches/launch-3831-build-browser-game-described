@@ -83,3 +83,15 @@ Actions: `primary` Turn, `jump` Turn back, `secondary` Undo, `use` Restart room.
 - Do keep the meaning of each hue (warm light, teal goal, cyan selection) and the turntable as the sign that a piece turns.
 - Don't add timers, move limits or failure states. Undo must reach every earlier state of the room.
 - Don't draw on `kit.hud.canvas` without placing it from `kit.hud.layout()` every frame.
+
+## Stage 3 additions (final source)
+
+**Hall** (`src/game/stage.ts`, `placeHall`): 10 broken fluted columns (`CylinderGeometry` with 16 flutes pushed into the vertices, 0.55 to 1.35 high, textured with `columnTexture` tinted `0xb8aa9a`), placed again for each room's size on the north, east and west sides only, so none stands between the camera and the board. Short columns drop their capital beside them. Rubble: 24 (`low`) or 48 dodecahedra. Two braziers stand at the near corners: iron `0x2c2626`, coals emissive `0xc2360a`, a flame sprite `0xff8a30`, and a point light `0xff7a30` above `low`. There are three moonlight shafts `0x9fb8ff`, additive at opacity 0.035, along the key light's direction. The near room wall is a kerb at 0.32 of the wall height.
+
+**Effects** (`src/game/effects.ts`): two pooled additive point clouds (sparks 0.09 and puffs 0.42 in size; 400/120 on `low`, 900/260 otherwise) and 12 pooled floor rings. Colour roles stay as above: gold `0xffc46b` for a turn and the unlock, cyan `0x7fe3ff` for selection, undo and restart, teal or the lock's hue for locks, eyes and doors, dust `0x8a7660` for stone moving, and red `0xff4a3a` for a refused colour. The unlock briefly raises tone-mapping exposure by up to 60 percent (not with reduced motion).
+
+**Motion:** a room sinks 1.5 units over 0.7 s when solved, and the next rises over 0.8 s with an ease-out. Both are off with reduced motion.
+
+**Sound:** a drone with a root per room (`ROOM_ROOTS`), random wind gusts, and music-box bells on a minor pentatonic scale (`SCALE`) through a low-pass, echo and reverb. Every 0.75 s a bell plays with a chance of 30 to 65 percent that rises with the beam's reach; every 0.32 s once the room is open.
+
+**Responsive behaviour (checked at 1280x720, 390x844 and 844x390):** the kit places the objective, meters, counters, notice and touch buttons. The camera fits the room into `layout().free` every frame, so the board sits above the touch buttons on an upright phone and to the left of them on a phone on its side. The game draws nothing on `hud.canvas`.

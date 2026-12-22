@@ -1,14 +1,25 @@
 // All sound is made here from oscillators and noise, into the kit's output:
-// a low room drone with a soft beam hum, and an effect for every move.
+// a low room drone that changes chord from room to room, a breath of wind, a
+// slow music box of bells that grows busier as the beam nears the lock, a soft
+// beam hum, and an effect for every move.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'select' | 'turn' | 'turnBack' | 'undo' | 'restart' | 'nothing' | 'unlock' | 'win' | 'enter' | 'door' | 'doorShut' | 'lockLit' | 'refused';
+export type SoundName = 'select' | 'turn' | 'turnBack' | 'undo' | 'restart' | 'nothing' | 'unlock' | 'win' | 'enter' | 'door' | 'doorShut' | 'lockLit' | 'refused' | 'sink';
 
 export interface Sound {
   play(name: SoundName): void;
   /** Called every frame. reach: 0 to 1, how far the beam gets toward the lock. lit: the lock is open. */
   update(dt: number, reach: number, lit: boolean): void;
+  /** A new room: the drone and the bells move to its chord. */
+  setRoom(index: number): void;
+  /** A small far-off crackle of light (the end screen's bursts). */
+  spark(): void;
 }
+
+/** The chord root of each room, in semitones from ROOT: a slow walk that returns home. */
+const ROOM_ROOTS: readonly number[] = [0, -4, 3, -2, 5, 1, -3, 0];
+/** Minor pentatonic, two octaves: the bells only ever play these. */
+const SCALE: readonly number[] = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24];
 
 const ROOT = 110;
 const note = (n: number): number => ROOT * Math.pow(2, n / 12);
@@ -47,6 +58,7 @@ export function createSound(kit: Kit): Sound {
   droneFilter.frequency.value = 420;
   droneFilter.connect(bed);
   const drones: OscillatorNode[] = [];
+  const DRONE_NOTES: readonly number[] = [-12, -5, 0];
   for (const [n, detune, level] of [[-12, -4, 0.12], [-5, 3, 0.07], [0, 0, 0.05]]) {
     const o = ctx.createOscillator();
     o.type = 'sawtooth';
@@ -127,6 +139,41 @@ export function createSound(kit: Kit): Sound {
 
   let beamLevel = 0;
   let bedOn = 0;
+  let root = 0;
+  let beat = 0;
+  let lastDegree = 4;
+  let gust = 0;
+  let gustTarget = 0.035;
+  // The music box: soft bells through a gentle low-pass, with an echo.
+  const box = ctx.createGain();
+  box.gain.value = 0.9;
+  const boxTone = ctx.createBiquadFilter();
+  boxTone.type = 'lowpass';
+  boxTone.frequency.value = 2600;
+  const echo = ctx.createDelay(1);
+  echo.delayTime.value = 0.42;
+  const echoBack = ctx.createGain();
+  echoBack.gain.value = 0.32;
+  box.connect(boxTone);
+  boxTone.connect(out);
+  boxTone.connect(reverb);
+  boxTone.connect(echo);
+  echo.connect(echoBack).connect(echo);
+  echoBack.connect(out);
+  const chime = (freq: number, at: number, level: number): void => {
+    for (const [mult, lv, len] of [[1, 1, 2.4], [2.01, 0.3, 1.1], [3.98, 0.08, 0.5]]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = freq * mult;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(level * lv, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+      o.connect(g).connect(box);
+      o.start(at);
+      o.stop(at + len + 0.05);
+    }
+  };
   return {
     play(name) {
       const t = ctx.currentTime + 0.005;
@@ -176,14 +223,49 @@ export function createSound(kit: Kit): Sound {
           tone(note(-1), t, 0.12, 0.06, 'square');
           tone(note(-2), t + 0.12, 0.16, 0.05, 'square');
           break;
+        case 'sink':
+          thump(t, 140, 1.1, 0.7);
+          thump(t + 0.1, 380, 0.8, 0.3);
+          tone(note(-24), t, 1, 0.14, 'sawtooth', note(-29));
+          break;
         case 'enter':
           bell(0, t, 0.08);
           bell(7, t + 0.2, 0.06);
           break;
       }
     },
+    setRoom(index) {
+      root = ROOM_ROOTS[index % ROOM_ROOTS.length];
+      const t = ctx.currentTime;
+      drones.forEach((o, i) => o.frequency.setTargetAtTime(note(DRONE_NOTES[i] + root), t, 1.2));
+      beat = 0.6;
+    },
+    spark() {
+      const t = ctx.currentTime + 0.01;
+      thump(t, 3200 + Math.random() * 2000, 0.12, 0.25);
+      thump(t + 0.05 + Math.random() * 0.1, 5000, 0.2, 0.1);
+      chime(note(SCALE[Math.floor(Math.random() * SCALE.length)] + 12 + root), t + 0.08, 0.025);
+    },
     update(dt, reach, lit) {
       const t = ctx.currentTime;
+      // A bell every so often, a step or two from the last one, busier as the beam gets closer.
+      beat -= dt;
+      if (beat <= 0) {
+        beat = lit ? 0.32 : 0.75;
+        if (Math.random() < (lit ? 0.85 : 0.3 + reach * 0.35)) {
+          lastDegree = Math.max(0, Math.min(SCALE.length - 1, lastDegree + Math.floor(Math.random() * 5) - 2));
+          chime(note(SCALE[lastDegree] + root + 12), t + 0.02, 0.035 + Math.random() * 0.015);
+          if (Math.random() < 0.2) chime(note(SCALE[Math.max(0, lastDegree - 2)] + root), t + 0.02, 0.025);
+        }
+      }
+      // Wind: the breath of air swells and falls at random.
+      gust -= dt;
+      if (gust <= 0) {
+        gust = 2 + Math.random() * 4;
+        gustTarget = 0.02 + Math.random() * 0.05;
+        airFilter.frequency.setTargetAtTime(450 + Math.random() * 600, t, 1.5);
+      }
+      airGain.gain.setTargetAtTime(gustTarget, t, 1.2);
       bedOn = Math.min(1, bedOn + dt * 0.5);
       bed.gain.setTargetAtTime(0.5 * bedOn, t, 0.3);
       beamLevel += ((lit ? 1 : 0.25 + reach * 0.5) - beamLevel) * Math.min(1, dt * 3);

@@ -17,18 +17,37 @@ import type { Game, GameDefinition, HudLayout, InputState, Kit } from '../platfo
 import { createSound } from './audio';
 import { HUE_NAMES, trace, type Board, type Trace } from './beam';
 import { LEVELS, parseLevel } from './levels';
-import { buildRoom, type RoomView } from './room';
+import { BEAM_Y, buildRoom, HUE_GLOW, LOCK_GLOW, type RoomView } from './room';
+import { createEffects } from './effects';
 import { buildStage } from './stage';
 import { createPicker } from './picker';
 
 const PITCH = THREE.MathUtils.degToRad(58);
 const SOLVED_PAUSE = 2.6;
+/** Seconds a room takes to sink away at the end of the pause, and the next to rise. */
+const SINK = 0.7;
+const RISE = 0.8;
+const DROP = 1.5;
+const DUST = 0x8a7660;
+const CURSOR = 0x7fe3ff;
+const GOLD = 0xffc46b;
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 80);
-  kit.renderer.toneMappingExposure = kit.quality === 'low' ? 1.5 : 1.1;
+  const exposure = kit.quality === 'low' ? 1.5 : 1.1;
+  kit.renderer.toneMappingExposure = exposure;
   const stage = buildStage(kit, scene);
+  const fx = createEffects(kit, scene, stage.materials.glow);
+  const calm = kit.reducedMotion;
+  /** 1 at an unlock, falling to 0: a brief brightening of the whole view (none with reduced motion). */
+  let flash = 0;
+  /** 1 as a room starts rising into place, falling to 0. */
+  let rise = 0;
+  let sinking = false;
+  let fireworks = 0;
+  let moteDebt = 0;
+  let emberDebt = 0;
   const sound = createSound(kit);
   const picker = createPicker();
 
@@ -58,6 +77,23 @@ function setup(kit: Kit): Game {
   let underPar = 0;
   let hintPending = false;
   const cursorAt = new THREE.Vector3();
+
+  // ---- where events happen, for their effects ------------------------------
+  const pieceAt = (i: number, y = BEAM_Y): THREE.Vector3 => room.at(board.pieces[i].col, board.pieces[i].row, y);
+  const lockGlow = (i: number): number => (board.locks[i].hue === 0 ? LOCK_GLOW : HUE_GLOW[board.locks[i].hue]);
+  const lockAt = (i: number, y = 0.5): THREE.Vector3 => room.at(board.locks[i].col, board.locks[i].row, y);
+  const turnFx = (i: number, color: number) => {
+    fx.burst(pieceAt(i), color, { count: 16, speed: 1.4, up: 0.9, life: 0.55 });
+    fx.ring(pieceAt(i, 0.11), color, 0.75, 0.5);
+  };
+  const doorFx = (opening: boolean) => {
+    board.doors.forEach((d) => {
+      const p = room.at(d.col, d.row, 0.15);
+      fx.burst(p, DUST, { count: 14, speed: 0.7, up: 0.5, gravity: -0.1, life: 1.4, soft: true, spread: 0.7 });
+      if (opening) fx.ring(p, LOCK_GLOW, 0.9, 0.8);
+    });
+    board.eyes.forEach((e) => fx.burst(room.at(e.col, e.row, BEAM_Y + 0.22), LOCK_GLOW, { count: opening ? 22 : 8, speed: 1.2, up: 0.6, life: 0.7 }));
+  };
 
   const countersFor = () => {
     kit.hud.counter('room', 'Room', `${levelIndex + 1} of ${LEVELS.length}`);
@@ -91,6 +127,8 @@ function setup(kit: Kit): Game {
     room = buildRoom(kit, board, stage.materials);
     scene.add(room.group);
     stage.fitShadow(room.size.w, room.size.d);
+    // Ready the new room's shaders now, while it is still below the floor.
+    kit.renderer.compile(scene, camera);
     beam = trace(board, settings);
     room.setBeam(beam);
     selected = picker.first(board);
@@ -105,6 +143,14 @@ function setup(kit: Kit): Game {
     countersFor();
     metersFor();
     kit.hud.say(board.note, 7);
+    rise = calm ? 0 : 1;
+    sinking = false;
+    room.group.position.y = -DROP * rise;
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      fx.burst(new THREE.Vector3(Math.cos(a) * room.size.w * 0.45, 0.1, Math.sin(a) * room.size.d * 0.45), DUST, { count: 6, speed: 0.6, up: 0.4, gravity: -0.05, life: 1.6, soft: true, spread: 1.2 });
+    }
+    fx.ring(new THREE.Vector3(0, 0.02, 0), GOLD, Math.max(room.size.w, room.size.d) * 0.6, 1.2);
   };
 
   /** Traces the light again and answers what changed: doors, locks, wrong colours. */
@@ -116,16 +162,20 @@ function setup(kit: Kit): Game {
     if (!speak || beam.lit) return;
     if (beam.doorsOpen && !before.doorsOpen) {
       sound.play('door');
+      doorFx(true);
       kit.hud.say('The eye is lit and the door opens.', 2.5);
     } else if (!beam.doorsOpen && before.doorsOpen) {
       sound.play('doorShut');
+      doorFx(false);
       kit.hud.say('The eye went dark, so the door shut.', 2.5);
     } else if (beam.locksLit.some((x, i) => x && !before.locksLit[i])) {
       sound.play('lockLit');
+      beam.locksLit.forEach((x, i) => { if (x && !before.locksLit[i]) { fx.burst(lockAt(i), lockGlow(i), { count: 24, speed: 1.6, up: 1.2, life: 0.8 }); fx.ring(lockAt(i, 0.15), lockGlow(i), 1, 0.7); } });
       kit.hud.say('One lock is lit. Light the other at the same time.', 2.5);
     } else if (beam.refused.some((i) => before.refused.indexOf(i) < 0)) {
       sound.play('refused');
       const want = board.locks[beam.refused[0]].hue;
+      fx.burst(lockAt(beam.refused[0]), 0xff4a3a, { count: 8, speed: 0.6, up: 0.4, life: 0.8, soft: true, spread: 0.3 });
       kit.hud.say(`Wrong colour: that lock opens only to ${HUE_NAMES[want]} light.`, 2.5);
     } else if (board.doors.length > 0 && beam.eyesLit.every((x) => x) && !beam.doorsOpen && !before.eyesLit.every((x) => x)) {
       kit.hud.say('The eye is lit, but the door needs the light to stay on it once open.', 3);
@@ -153,6 +203,14 @@ function setup(kit: Kit): Game {
     score += worth + Math.max(0, 500 - extra * 50);
     countersFor();
     sound.play('unlock');
+    flash = calm ? 0 : 1;
+    board.locks.forEach((_, i) => {
+      fx.burst(lockAt(i, 0.6), lockGlow(i), { count: 70, speed: 2.6, up: 2.2, life: 1.3 });
+      fx.burst(lockAt(i, 0.6), GOLD, { count: 30, speed: 1.4, up: 3, gravity: 2, life: 1.5 });
+      fx.burst(lockAt(i, 0.3), lockGlow(i), { count: 8, speed: 0.5, up: 0.3, life: 1.2, soft: true, spread: 0.4 });
+      fx.ring(lockAt(i, 0.1), lockGlow(i), 2.4, 1.1);
+      fx.ring(lockAt(i, 0.1), GOLD, 1.4, 0.8);
+    });
     kit.hud.say(turns <= par ? `Unlocked in ${turns} turns. As few as it can be done.` : `Unlocked in ${turns} turns. It can be done in ${par}.`, 4);
   };
 
@@ -166,6 +224,7 @@ function setup(kit: Kit): Game {
     turns += 1;
     totalTurns += 1;
     sound.play(by > 0 ? 'turn' : 'turnBack');
+    turnFx(selected, GOLD);
     retrace(true);
     countersFor();
     if (beam.lit) solve();
@@ -175,6 +234,7 @@ function setup(kit: Kit): Game {
     const prev = history.pop();
     if (!prev) {
       sound.play('nothing');
+      fx.ring(cursorAt, 0x9a8f86, 0.5, 0.35);
       kit.hud.say('Nothing to undo: the room is as it began.', 2.5);
       return;
     }
@@ -186,7 +246,7 @@ function setup(kit: Kit): Game {
     if (last >= 0) selected = last;
     undos += 1;
     totalUndos += 1;
-    if (last >= 0) room.pieces[last].kick = 0.6;
+    if (last >= 0) { room.pieces[last].kick = 0.6; turnFx(last, CURSOR); }
     sound.play('undo');
     retrace(true);
     kit.hud.say(history.length === 0 ? 'Undone. The room is back as it began.' : `Undone. ${history.length} more to undo.`, 1.8);
@@ -196,11 +256,18 @@ function setup(kit: Kit): Game {
     const same = settings.every((s, i) => s === board.start[i]);
     if (same) {
       sound.play('nothing');
+      fx.ring(cursorAt, 0x9a8f86, 0.5, 0.35);
       kit.hud.say('The room is already as it began.', 2.5);
       return;
     }
     history.push(settings.slice());
-    settings.forEach((s, i) => { if (s !== board.start[i]) animateTo(i, s, board.start[i]); });
+    settings.forEach((s, i) => {
+      if (s === board.start[i]) return;
+      animateTo(i, s, board.start[i]);
+      room.pieces[i].kick = 0.5;
+      fx.ring(pieceAt(i, 0.11), CURSOR, 0.7, 0.6);
+    });
+    fx.ring(new THREE.Vector3(0, 0.02, 0), CURSOR, Math.max(room.size.w, room.size.d) * 0.55, 0.9);
     settings = board.start.slice();
     restarts += 1;
     totalRestarts += 1;
@@ -211,6 +278,7 @@ function setup(kit: Kit): Game {
 
   const finish = () => {
     over = true;
+    fireworks = 0.2;
     sound.play('win');
     kit.end({
       won: true,
@@ -251,11 +319,51 @@ function setup(kit: Kit): Game {
     time += dt;
     stage.update(dt, time);
     room.update(dt, time, open);
+    // The room rising into place, or sinking away once solved.
+    if (rise > 0) {
+      rise = Math.max(0, rise - dt / RISE);
+      room.group.position.y = -DROP * rise * rise * rise;
+    } else if (!sinking) {
+      room.group.position.y = 0;
+    }
     const p = board.pieces[selected];
     const target = room.at(p.col, p.row, 0.11);
     cursorAt.lerp(target, 1 - Math.exp(-dt * 18));
     stage.cursor.position.copy(cursorAt);
-    stage.cursor.visible = !solved;
+    stage.cursor.position.y += room.group.position.y;
+    stage.cursor.visible = !solved && rise < 0.3;
+    // Dust glittering in the beam, in the beam's own colour.
+    if (rise === 0 && !sinking) {
+      moteDebt += dt * 26 * fx.rate * Math.min(4, beam.segments.length);
+      while (moteDebt >= 1 && beam.segments.length > 0) {
+        moteDebt -= 1;
+        const sg = beam.segments[Math.floor(Math.random() * beam.segments.length)];
+        const t = Math.random();
+        const m = room.at(sg.ax + (sg.bx - sg.ax) * t, sg.az + (sg.bz - sg.az) * t, BEAM_Y + (Math.random() - 0.5) * 0.12);
+        fx.mote(m, HUE_GLOW[sg.hue], (Math.random() - 0.5) * 0.15, 0.05 + Math.random() * 0.12, (Math.random() - 0.5) * 0.15, 0.5 + Math.random() * 0.6);
+      }
+    }
+    // Embers rising from the braziers.
+    emberDebt += dt * 9 * fx.rate;
+    while (emberDebt >= 1) {
+      emberDebt -= 1;
+      const f = stage.fires[Math.floor(Math.random() * stage.fires.length)];
+      fx.mote(f, Math.random() < 0.5 ? 0xff7a2a : 0xffb347, (Math.random() - 0.5) * 0.25, 0.5 + Math.random() * 0.6, (Math.random() - 0.5) * 0.25, 1 + Math.random() * 1.2);
+    }
+    // After the last lock: light bursting over the hall behind the end screen.
+    if (over) {
+      fireworks -= dt;
+      if (fireworks <= 0) {
+        fireworks = calm ? 1.4 : 0.55 + Math.random() * 0.5;
+        const hue = [GOLD, LOCK_GLOW, HUE_GLOW[1], HUE_GLOW[2], HUE_GLOW[3]][Math.floor(Math.random() * 5)];
+        const at = new THREE.Vector3((Math.random() - 0.5) * room.size.w * 0.8, 1.6 + Math.random() * 1.2, (Math.random() - 0.5) * room.size.d * 0.6);
+        fx.burst(at, hue, { count: 60, speed: 2.4, up: 0.6, gravity: 1.4, life: 1.5 });
+        sound.spark();
+      }
+    }
+    fx.update(dt);
+    flash = Math.max(0, flash - dt * 2.2);
+    kit.renderer.toneMappingExposure = exposure * (1 + flash * flash * 0.6);
     const reach = beam.lit ? 1 : Math.min(1, beam.segments.length / 8);
     sound.update(dt, reach, beam.lit);
   };
@@ -300,6 +408,7 @@ function setup(kit: Kit): Game {
       kit.hud.crosshair(false);
       loadLevel(0);
       sound.play('enter');
+      sound.setRoom(0);
     },
     update(dt: number, input: InputState) {
       fitCamera(kit.hud.layout(), 0);
@@ -307,10 +416,17 @@ function setup(kit: Kit): Game {
       if (solved) {
         solvedFor += dt;
         open = Math.min(1, open + dt * 1.6);
+        const more = levelIndex + 1 < LEVELS.length;
+        if (more && !calm && solvedFor >= SOLVED_PAUSE - SINK) {
+          if (!sinking) { sinking = true; sound.play('sink'); }
+          const k = Math.min(1, (solvedFor - (SOLVED_PAUSE - SINK)) / SINK);
+          room.group.position.y = -DROP * k * k;
+        }
         if (solvedFor >= SOLVED_PAUSE) {
           if (levelIndex + 1 < LEVELS.length) {
             loadLevel(levelIndex + 1);
             sound.play('enter');
+            sound.setRoom(levelIndex);
           } else {
             finish();
           }
@@ -331,6 +447,7 @@ function setup(kit: Kit): Game {
       if (moved !== selected) {
         selected = moved;
         sound.play('select');
+        fx.ring(pieceAt(selected, 0.11), CURSOR, 0.55, 0.3);
       }
       if (input.pressed('primary')) turn(1);
       else if (input.pressed('jump')) turn(-1);
